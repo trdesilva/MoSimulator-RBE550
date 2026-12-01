@@ -6,7 +6,9 @@ public class Drivebase : MonoBehaviour
 {
     [SerializeField] private GridPlanner planner;
 
-    [SerializeField] private float driveSpeed = 0.6f;
+    [SerializeField] private float driveSpeedMax = 1.0f;
+    [SerializeField] private float driveSpeedKp = 1.9f;
+    [SerializeField] private float driveSpeedKf = 0.2f;
     [SerializeField] private float waypointTolerance = 0.25f;
     [SerializeField] private float goalTolerance = 0.12f;
     [SerializeField] private float rotationKp = 0.015f;
@@ -121,17 +123,11 @@ public class Drivebase : MonoBehaviour
         }
 
         float speed =
-            driveSpeed;
+            driveSpeedMax;
 
         if (finalWaypoint)
         {
-            speed = Mathf.Min(
-                driveSpeed,
-                Mathf.Max(
-                    0.15f,
-                    distance
-                )
-            );
+            speed = Mathf.Clamp(distance * driveSpeedKp + driveSpeedKf, 0, driveSpeedMax);
         }
 
         Vector2 input =

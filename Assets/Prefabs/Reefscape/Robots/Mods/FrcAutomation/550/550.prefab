@@ -44944,6 +44944,24 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   perception: {fileID: -6880834036589320373}
+  fieldMap: {fileID: 0}
+  startupDelay: 1
+  pickupStandOff: 0.6
+  pickupClaimDistance: 0.85
+  intakePrepSeconds: 0.65
+  coralReplanDistance: 0.2
+  coralReplanPeriod: 0.35
+  maxLooseCoralHeight: 0.55
+  reefStageDistance: 0.5
+  precisePositionTolerance: 0.025
+  preciseHeadingTolerance: 0.75
+  preciseDriveMax: 1
+  preciseDriveKp: 1.25
+  preciseRotationKp: 0.02
+  preciseRotationMax: 0.35
+  scorePrepSeconds: 1.75
+  scoreCheckDelay: 1
+  repeatCycles: 1
 --- !u!114 &-6880834036589320373
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -45333,7 +45351,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   planner: {fileID: 0}
-  driveSpeed: 0.6
+  driveSpeed: 1
   waypointTolerance: 0.25
   goalTolerance: 0.12
   rotationKp: 0.015

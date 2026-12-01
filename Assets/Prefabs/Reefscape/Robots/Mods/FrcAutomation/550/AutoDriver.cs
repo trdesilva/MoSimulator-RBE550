@@ -79,10 +79,13 @@ public class AutoDriver : MonoBehaviour
     private float preciseHeadingTolerance = 0.75f;
 
     [SerializeField]
-    private float preciseDriveMax = 0.22f;
+    private float preciseDriveMax = 1.0f;
 
     [SerializeField]
     private float preciseDriveKp = 1.25f;
+
+    [SerializeField]
+    private float preciseDriveKf = 0.2f;
 
     [SerializeField]
     private float preciseRotationKp = 0.020f;
@@ -1244,7 +1247,7 @@ public class AutoDriver : MonoBehaviour
             float speed =
                 Mathf.Clamp(
                     distance *
-                    preciseDriveKp,
+                    preciseDriveKp + preciseDriveKf,
                     0.025f,
                     preciseDriveMax
                 );
