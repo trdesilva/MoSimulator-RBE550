@@ -15,6 +15,7 @@ namespace GameSystems.Management
 
         [SerializeField] private GameObject preloadPrefab;
 
+        [field: SerializeField] public int PlayerCount { get; set; }
         [field: SerializeField] public GameObject[] BlueSpawnedRobots { get; private set; }
         [field: SerializeField] public bool[] BlueRobotsModded { get; private set; }
         [field: SerializeField] public GameObject[] RedSpawnedRobots { get; private set; }
@@ -54,6 +55,18 @@ namespace GameSystems.Management
             yield return new WaitUntil(() => 
                 RobotLoader.Instance != null && RobotLoader.Instance.AllRobotsLoaded
             );
+
+            if (PlayerCount > 1)
+            {
+                PlayerPrefs.SetInt("GameMode", 1);
+                PlayerPrefs.SetInt("MultiplayerMode", 1);
+                PlayerPrefs.SetInt("P2Alliance", 0);
+            }
+            else
+            {
+                PlayerPrefs.SetInt("GameMode", 0);
+                PlayerPrefs.SetInt("MultiplayerMode", 0);
+            }
 
             BlueSpawnedRobots = new GameObject[PlayerPrefs.GetInt("MultiplayerMode", 0) == 0 ? 1 : 2];
             RedSpawnedRobots = new GameObject[PlayerPrefs.GetInt("MultiplayerMode", 0) == 0 ? 1 : 2];

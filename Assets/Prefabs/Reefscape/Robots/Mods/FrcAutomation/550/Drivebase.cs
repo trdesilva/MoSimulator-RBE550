@@ -22,11 +22,11 @@ public class Drivebase : MonoBehaviour
     private Vector2 goal;
     private float goalHeading;
 
+    private float activePositionTolerance = -1;
+    private float activeHeadingTolerance = -1;
+    private int onTargetCount = 0;
+
     private bool driving;
-    private float activePositionTolerance;
-    private float activeHeadingTolerance;
-    [SerializeField] private float finalDriveKp = 3f;
-    [SerializeField] private float finalMinimumSpeed = 0.08f;
 
 
     private void Awake()
@@ -45,11 +45,11 @@ public class Drivebase : MonoBehaviour
 
 
     public bool GoTo(
-        Vector2 target,
-        float headingDegrees = 0f,
-        float positionTolerance = -1f,
-        float headingTolerance = 3f,
-        bool requireExactGoal = false)
+       Vector2 target,
+       float headingDegrees = 0f,
+       float positionTolerance = -1f,
+       float headingTolerance = 3f,
+       bool requireExactGoal = false)
     {
         if (planner == null || driveController == null)
             return false;
@@ -86,7 +86,6 @@ public class Drivebase : MonoBehaviour
 
         return true;
     }
-
 
     private void FixedUpdate()
     {
@@ -127,16 +126,21 @@ public class Drivebase : MonoBehaviour
         float distance =
             toTarget.magnitude;
 
-        if (
-            finalWaypoint &&
-            distance <= activePositionTolerance)
+        if (finalWaypoint && distance < goalTolerance)
         {
-            Finish();
-            return;
+            if (++onTargetCount > 50)
+            {
+                Finish();
+                return;
+            }
+        }
+        else
+        {
+            onTargetCount = 0;
         }
 
-        float speed =
-            driveSpeedMax;
+            float speed =
+                driveSpeedMax;
 
         if (finalWaypoint)
         {
@@ -196,7 +200,6 @@ public class Drivebase : MonoBehaviour
         }
 
         Stop();
-        Debug.Log("Drivebase reached destination.");
     }
 
 
@@ -213,6 +216,7 @@ public class Drivebase : MonoBehaviour
             );
         }
 
+        Debug.Log("Drivebase reached destination.");
     }
 
 
