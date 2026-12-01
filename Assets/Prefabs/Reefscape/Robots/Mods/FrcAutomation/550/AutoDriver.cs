@@ -416,19 +416,25 @@ public class AutoDriver : MonoBehaviour
     private float preciseDriveMax = 0.22f;
 
     [SerializeField]
-    private float preciseDriveKp = 1.25f;
+    private float preciseDriveKp = 0.9f;
 
     [SerializeField]
-    private float preciseRotationKp = 0.020f;
+    private float preciseDriveKf = 0.2f;
+
+    [SerializeField]
+    private float preciseRotationKp = 0.03f;
+
+    [SerializeField]
+    private float preciseRotationKf = 0.02f;
 
     [SerializeField]
     private float preciseRotationMax = 0.35f;
 
     [SerializeField]
-    private float scorePrepSeconds = 1.75f;
+    private float scorePrepSeconds = 0.65f;
 
     [SerializeField]
-    private float scoreCheckDelay = 1.00f;
+    private float scoreCheckDelay = 0.5f;
 
     [SerializeField]
     private bool repeatCycles = true;
@@ -1948,8 +1954,8 @@ public class AutoDriver : MonoBehaviour
             float speed =
                 Mathf.Clamp(
                     distance *
-                    preciseDriveKp,
-                    0.025f,
+                    preciseDriveKp + preciseDriveKf,
+                    0.01f,
                     preciseDriveMax
                 );
 
@@ -1969,7 +1975,7 @@ public class AutoDriver : MonoBehaviour
             rotation =
                 -Mathf.Clamp(
                     headingError *
-                    preciseRotationKp,
+                    preciseRotationKp + preciseRotationKf * Mathf.Sign(headingError),
                     -preciseRotationMax,
                     preciseRotationMax
                 );

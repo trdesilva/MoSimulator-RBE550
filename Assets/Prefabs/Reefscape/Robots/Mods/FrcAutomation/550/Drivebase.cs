@@ -6,10 +6,13 @@ public class Drivebase : MonoBehaviour
 {
     [SerializeField] private GridPlanner planner;
 
-    [SerializeField] private float driveSpeed = 0.6f;
+    [SerializeField] private float driveSpeedKf = .25f;
+    [SerializeField] private float driveSpeedKp = 0.45f;
+    [SerializeField] private float driveSpeedMax = 1.0f;
     [SerializeField] private float waypointTolerance = 0.25f;
     [SerializeField] private float goalTolerance = 0.12f;
-    [SerializeField] private float rotationKp = 0.015f;
+    [SerializeField] private float rotationKp = 0.008f;
+    [SerializeField] private float rotationKf = 0.018f;
 
     private DriveController driveController;
 
@@ -101,6 +104,7 @@ public class Drivebase : MonoBehaviour
             transform.position.z
         );
 
+        bool finalWaypoint = waypointIndex == path.Count - 1;
         while (
             waypointIndex < path.Count - 1 &&
             Vector2.Distance(
@@ -108,7 +112,10 @@ public class Drivebase : MonoBehaviour
                 path[waypointIndex]
             ) < waypointTolerance)
         {
+            Debug.Log($"Reached waypoint at {path[waypointIndex]}. (Current: {currentPosition})");
             waypointIndex++;
+            finalWaypoint = waypointIndex == path.Count - 1;
+            Debug.Log($"Next waypoint at {path[waypointIndex]}, finalWaypoint: {finalWaypoint}");
         }
 
         Vector2 target =
@@ -120,9 +127,6 @@ public class Drivebase : MonoBehaviour
         float distance =
             toTarget.magnitude;
 
-        bool finalWaypoint =
-            waypointIndex == path.Count - 1;
-
         if (
             finalWaypoint &&
             distance <= activePositionTolerance)
@@ -132,17 +136,12 @@ public class Drivebase : MonoBehaviour
         }
 
         float speed =
-            driveSpeed;
+            driveSpeedMax;
 
         if (finalWaypoint)
         {
-            speed = Mathf.Min(
-                driveSpeed,
-                Mathf.Max(
-                    finalMinimumSpeed,
-                    distance * finalDriveKp
-                )
-            );
+            speed = Mathf.Clamp(distance * driveSpeedKp + driveSpeedKf, 0.05f, driveSpeedMax);
+            Debug.Log($"Approach speed: {speed}");
         }
 
         Vector2 input =
@@ -178,11 +177,11 @@ public class Drivebase : MonoBehaviour
                 goalHeading
             );
 
-        if (Mathf.Abs(headingError) > activeHeadingTolerance)
+        if (Mathf.Abs(headingError) > 1.5f)
         {
             float rotation =
                 -Mathf.Clamp(
-                    headingError * rotationKp,
+                    headingError * rotationKp + rotationKf * Mathf.Sign(headingError),
                     -1f,
                     1f
                 );

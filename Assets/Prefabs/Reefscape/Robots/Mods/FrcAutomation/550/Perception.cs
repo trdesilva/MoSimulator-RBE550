@@ -152,6 +152,20 @@ public class Perception : MonoBehaviour
                 octreeLock.ReleaseReaderLock();
             }
         }
+
+        public void Draw()
+        {
+            try
+            {
+                octreeLock.AcquireReaderLock(50);
+                Octree.DrawAllBounds();
+                Octree.DrawAllObjects();
+            }
+            finally
+            {
+                octreeLock.ReleaseReaderLock();
+            }
+        }
     }
 
     private Dictionary<string, TrackedObjectGroup> trackedGroups;
@@ -181,6 +195,14 @@ public class Perception : MonoBehaviour
         foreach (TrackedObjectGroup group in trackedGroups.Values)
         {
             group.TryUpdate();
+        }
+    }
+
+    private void OnDrawGizmos()
+    {
+        if(trackedGroups.ContainsKey("Coral"))
+        {
+            trackedGroups["Coral"].Draw();
         }
     }
 
