@@ -573,6 +573,33 @@ public class MatchState : MonoBehaviour
                face.algaePresent;
     }
 
+    public bool IsFaceBlocked(int faceNumber, FieldMap2D fieldMap = null)
+    {
+        if (allianceState != null && allianceState.reefAlgaeInitialized)
+        {
+            return IsReefAlgaePresent(faceNumber);
+        }
+
+        return fieldMap != null &&
+               AlgaeMatchStateSync.FindFaceAlgae(fieldMap.GetReefL1ScoringNode(alliance, faceNumber)) != null;
+    }
+
+    public bool IsFaceBlocked(FieldMap2D.ReefScoringNode node, FieldMap2D fieldMap = null)
+    {
+        if (node == null)
+        {
+            return false;
+        }
+
+        if (alliance == node.alliance && allianceState != null && allianceState.reefAlgaeInitialized)
+        {
+            return IsReefAlgaePresent(node.faceNumber);
+        }
+
+        return fieldMap != null &&
+               AlgaeMatchStateSync.FindFaceAlgae(fieldMap.GetReefL1ScoringNode(node.alliance, node.faceNumber)) != null;
+    }
+
     public void SetReefAlgaePresent(
         int faceNumber,
         bool present)

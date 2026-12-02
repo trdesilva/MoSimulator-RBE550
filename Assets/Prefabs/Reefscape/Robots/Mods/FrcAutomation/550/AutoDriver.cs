@@ -103,7 +103,7 @@ public class AutoDriver : MonoBehaviour
     private int processorBefore;
     private RobotGamePieceController<ReefscapeGamePiece, ReefscapeGamePieceData>.GamePieceControllerNode algaeNode;
     private MatchState sharedMatch;
-    private enum CoralLevel { L2, L3, L4, L1 }
+    public enum CoralLevel { L2, L3, L4, L1 }
 
     [Header("Clear Algae Then Score Coral")]
     [SerializeField, Range(1, 6)] private int targetReefFace = 3;
@@ -115,7 +115,6 @@ public class AutoDriver : MonoBehaviour
     private bool IsClearTest => operatingMode == OperatingMode.ClearAlgaeThenScoreCoral;
 
     [Header("Complete Reef Planner")]
-    [SerializeField] private float reefRetryCooldown = 5f;
     [SerializeField] private float reefCoralTaskTimeout = 90f;
     [SerializeField] private float reefProgressInterval = 10f;
     [Header("L1 Only Evaluation")]
@@ -133,7 +132,7 @@ public class AutoDriver : MonoBehaviour
     {
         if (string.IsNullOrEmpty(l1LogPath)) return;
         string safe = detail.Replace("\"", "\"\"");
-        System.IO.File.AppendAllText(l1LogPath, FormattableString.Invariant($"{Time.time-l1Started:F3},{l1Face},{l1Attempts},{l1Successes},{kind},\"{safe}\"\n"));
+        System.IO.File.AppendAllText(l1LogPath, FormattableString.Invariant($"{Time.time - l1Started:F3},{l1Face},{l1Attempts},{l1Successes},{kind},\"{safe}\"\n"));
         Debug.Log($"L1 TEST: {kind}: {detail}");
     }
     private void StopL1(string reason)
@@ -143,41 +142,20 @@ public class AutoDriver : MonoBehaviour
     }
     private void BeginL1()
     {
-        BuildReefTargets();
+        BuildReefTargets(includeL1: true);
         l1Started = l1CycleStarted = Time.time;
         l1LogPath = System.IO.Path.Combine(Application.persistentDataPath, "l1_test_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".csv");
         System.IO.File.WriteAllText(l1LogPath, "elapsed_s,face,attempts,successes,event,detail\n");
         Debug.Log("L1 TEST CSV: " + l1LogPath);
-        var field = typeof(Games.Reefscape.Scoring.TroughScorer).GetField("troughTriggers", BindingFlags.Instance | BindingFlags.NonPublic);
-        BoxCollider[] boxes = null;
-        foreach (var scorer in FindObjectsByType<Games.Reefscape.Scoring.TroughScorer>(FindObjectsSortMode.None))
-            if (scorer.Alliance == robot.Alliance) { boxes = field?.GetValue(scorer) as BoxCollider[]; break; }
-        if (boxes == null) { StopL1("Trough triggers unavailable"); return; }
-        var used = new HashSet<BoxCollider>();
-        for (int face = 1; face <= 6; face++)
-        {
-            var n = fieldMap.GetReefL1ScoringNode(MapAlliance(), face);
-            if (n == null) { StopL1("Missing L1 map node"); return; }
-            BoxCollider best = null; float distance = float.PositiveInfinity;
-            foreach (var box in boxes)
-            {
-                if (box == null) continue;
-                float d = Vector2.Distance(n.positionXZ, ToXZ(box.transform.TransformPoint(box.center)));
-                if (d < distance) { distance = d; best = box; }
-            }
-            if (best == null || !used.Add(best)) { StopL1("Trough mapping not unique"); return; }
-            float h = n.headingDegrees * Mathf.Deg2Rad;
-            l1Targets.Add(new ReefTarget { node = new FieldMap2D.ReefScoringNode(n.name,n.alliance,face,FieldMap2D.ReefBranchSide.Left,n.positionXZ,n.headingDegrees), level = CoralLevel.L1, scoringTrigger = best, positionXZ = n.positionXZ - new Vector2(Mathf.Sin(h),Mathf.Cos(h))*l1ApproachOffset });
-        }
-        reefTargets.AddRange(l1Targets); // exclude scored trough Coral from pickup
+        if (l1Targets.Count != 6) { StopL1("L1 trough mapping failed"); return; }
         l1Active = true; L1Log("start", "Up to 12 releases; up to two attempts and one retained score per face");
         if (coralNode.HasPiece()) StartDriveToClosestFreeBranch(); else state = AutoState.SearchingCoral;
     }
     private void FinishL1()
     {
-        bool success = IsSpecificCoralInBranch(releasedCoral,currentReefTarget) && !coralNode.HasPiece();
+        bool success = IsSpecificCoralInBranch(releasedCoral, currentReefTarget) && !coralNode.HasPiece();
         if (success) l1Successes++;
-        L1Log(success ? "success" : "miss", $"initial={lastCoralScoreSuccess}; cycle_s={Time.time-l1CycleStarted:F3}");
+        L1Log(success ? "success" : "miss", $"initial={lastCoralScoreSuccess}; cycle_s={Time.time - l1CycleStarted:F3}");
         l1Pending = false;
         if (success || l1FaceAttempts >= 2)
         {
@@ -194,13 +172,15 @@ public class AutoDriver : MonoBehaviour
     private float reefStarted, reefNextPlan, reefNextProgress, reefTaskStarted;
     private int reefFaceGoal, reefCoralAttempts, reefCoralMisses, reefAlgaeAttempts,
         reefAlgaeFailures, reefProcessorFailures, reefOtherFailures, reefRetries;
+    private int assignedNetSection = -1;
+    private FieldMap2D.TaskLocation targetCoralStation;
+    private RobotCoordinator coordinator;
     private string reefTaskKey, reefLogPath;
-    private readonly Dictionary<string,float> reefCooldowns = new Dictionary<string,float>();
-    private readonly Dictionary<int,GameObject> reefOriginalAlgae = new Dictionary<int,GameObject>();
+    private readonly Dictionary<int, GameObject> reefOriginalAlgae = new Dictionary<int, GameObject>();
     private readonly HashSet<int> reefProcessed = new HashSet<int>();
-    private readonly Dictionary<ReefTarget,bool> reefPreviousOccupancy = new Dictionary<ReefTarget,bool>();
+    private readonly Dictionary<ReefTarget, bool> reefPreviousOccupancy = new Dictionary<ReefTarget, bool>();
     private string BranchKey(ReefTarget t) => t.node.name + " " + t.level;
-    private readonly Dictionary<string,int> reefBranchMisses = new Dictionary<string,int>();
+    private readonly Dictionary<string, int> reefBranchMisses = new Dictionary<string, int>();
     private static readonly float[] reefRetryOffsets = { 0f, -0.02f, 0.02f, -0.04f, 0.04f };
     private float ActiveRetryOffset(ReefTarget t)
     {
@@ -214,9 +194,10 @@ public class AutoDriver : MonoBehaviour
         Vector2 outward = -new Vector2(Mathf.Sin(heading), Mathf.Cos(heading));
         return t.positionXZ + outward * ActiveRetryOffset(t);
     }
-    private bool ReefReady(string key) => !reefCooldowns.TryGetValue(key, out float until) || Time.time >= until;
     private bool ReefOccupied(ReefTarget t)
     {
+        if (t == null) return false;
+        if (t.level == CoralLevel.L1) return false;
         if (sharedMatch == null || sharedMatch.alliance != MapAlliance()) return IsBranchOccupied(t);
         var slot = sharedMatch.GetReefSlot(t.node.faceNumber,
             t.node.branchSide == FieldMap2D.ReefBranchSide.Left ? MatchState.ReefScoringTarget.Left : MatchState.ReefScoringTarget.Right,
@@ -228,103 +209,85 @@ public class AutoDriver : MonoBehaviour
         string line = $"REEF PLAN: {kind}: {detail} | coral attempts={reefCoralAttempts}, misses={reefCoralMisses}, algae attempts={reefAlgaeAttempts}, intake failures={reefAlgaeFailures}, processor failures={reefProcessorFailures}, other failures={reefOtherFailures}, retries={reefRetries}";
         Debug.Log(line);
         if (string.IsNullOrEmpty(reefLogPath)) return;
-        try { System.IO.File.AppendAllText(reefLogPath, $"{Time.time-reefStarted:F2},\"{kind}\",\"{detail.Replace("\"", "\"\"")}\",{reefCoralAttempts},{reefCoralMisses},{reefAlgaeAttempts},{reefAlgaeFailures},{reefProcessorFailures},{reefOtherFailures},{reefRetries}\n"); }
+        try { System.IO.File.AppendAllText(reefLogPath, $"{Time.time - reefStarted:F2},\"{kind}\",\"{detail.Replace("\"", "\"\"")}\",{reefCoralAttempts},{reefCoralMisses},{reefAlgaeAttempts},{reefAlgaeFailures},{reefProcessorFailures},{reefOtherFailures},{reefRetries}\n"); }
         catch (Exception e) { Debug.LogWarning("REEF PLAN: CSV write failed: " + e.Message); reefLogPath = null; }
     }
     private void ReefProgress()
     {
-        int l2=0,l3=0,l4=0;
+        int l2 = 0, l3 = 0, l4 = 0;
         foreach (var t in reefTargets)
         {
+            if (t.level == CoralLevel.L1) continue;
             bool occupied = ReefOccupied(t);
-            if (reefPreviousOccupancy.TryGetValue(t,out bool old) && old && !occupied) ReefEvent("coral_lost", BranchKey(t));
-            reefPreviousOccupancy[t]=occupied;
+            if (reefPreviousOccupancy.TryGetValue(t, out bool old) && old && !occupied) ReefEvent("coral_lost", BranchKey(t));
+            reefPreviousOccupancy[t] = occupied;
             if (!occupied) continue;
-            if (t.level==CoralLevel.L2) l2++; else if (t.level==CoralLevel.L3) l3++; else l4++;
+            if (t.level == CoralLevel.L2) l2++; else if (t.level == CoralLevel.L3) l3++; else l4++;
         }
-        ReefEvent("progress", $"L2={l2}/12 L3={l3}/12 L4={l4}/12 processed={reefProcessed.Count}/6");
+        int l1 = sharedMatch != null ? sharedMatch.GetL1CoralCount() : 0;
+        ReefEvent("progress", $"L1={l1} L2={l2}/12 L3={l3}/12 L4={l4}/12 processed={reefProcessed.Count}/6");
     }
     private void BeginCompleteReef()
     {
-        BuildReefTargets();
+        BuildReefTargets(includeL1: true);
         sharedMatch = FindFirstObjectByType<MatchState>();
+        if (sharedMatch != null)
+        {
+            coordinator = FindFirstObjectByType<RobotCoordinator>();
+            if (coordinator == null) coordinator = sharedMatch.gameObject.AddComponent<RobotCoordinator>();
+            coordinator.RegisterRobot(this);
+        }
         algaeNode = robotGamePieceController.GetPieceByName("Algae");
         foreach (var scorer in FindObjectsByType<ProcessorScorer>(FindObjectsSortMode.None))
-            if (scorer.Alliance == robot.Alliance) { processor=scorer; break; }
+            if (scorer.Alliance == robot.Alliance) { processor = scorer; break; }
         reefBranchMisses.Clear();
-        reefStarted=Time.time;
-        reefLogPath=System.IO.Path.Combine(Application.persistentDataPath, "complete_reef_"+DateTime.Now.ToString("yyyyMMdd_HHmmss")+".csv");
-        try { System.IO.File.WriteAllText(reefLogPath,"elapsed_s,event,detail,coral_attempts,coral_misses,algae_attempts,algae_intake_failures,processor_failures,other_failures,retries\n"); }
-        catch(Exception e) { Debug.LogWarning(e.Message); reefLogPath=null; }
-        reefActive=true; state=AutoState.Waiting;
-        ReefEvent("start", "CSV: "+reefLogPath+"; mapped branches="+reefTargets.Count);
+        reefStarted = Time.time;
+        reefLogPath = System.IO.Path.Combine(Application.persistentDataPath, "complete_reef_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".csv");
+        try { System.IO.File.WriteAllText(reefLogPath, "elapsed_s,event,detail,coral_attempts,coral_misses,algae_attempts,algae_intake_failures,processor_failures,other_failures,retries\n"); }
+        catch (Exception e) { Debug.LogWarning(e.Message); reefLogPath = null; }
+        reefActive = true; state = AutoState.Waiting;
+        ReefEvent("start", "CSV: " + reefLogPath + "; mapped branches=" + reefTargets.Count);
     }
     private void ReefReplan(string reason, bool failed)
     {
         drivebase.Stop();
-        robot.AutonomousReefAlgaeIntake=false;
-        robot.AutonomousGroundAlgaeIntake=false;
-        robot.AutonomousHoldGroundIntakePose=false;
-        robot.AutonomousDelayAlgaeHome=false;
-        robot.AutonomousLowAlgaeCarry=false;
+        robot.AutonomousReefAlgaeIntake = false;
+        robot.AutonomousGroundAlgaeIntake = false;
+        robot.AutonomousHoldGroundIntakePose = false;
+        robot.AutonomousDelayAlgaeHome = false;
+        robot.AutonomousLowAlgaeCarry = false;
         robot.CancelReefPoseLock();
         ForceRobotState(ReefscapeSetpoints.Stow);
-        if (failed) { reefRetries++; if (reefTaskKey!=null) reefCooldowns[reefTaskKey]=Time.time+reefRetryCooldown; }
+        if (failed) reefRetries++;
         ReefEvent(failed ? "retry" : "task_done", reason);
-        algaeRunning=false; groundPhase=GroundPhase.Off; reefFloorRecovery=false;
-        currentReefTarget=null; targetCoral=null; releasedCoral=null; clearTarget=null;
-        state=AutoState.Waiting; reefNextPlan=Time.time+Mathf.Max(1f,scorePrepSeconds);
-        if (sharedMatch!=null) sharedMatch.ClearCurrentTask();
+        algaeRunning = false; groundPhase = GroundPhase.Off; reefFloorRecovery = false;
+        reefFaceGoal = 0; algaeTarget = null; groundTarget = null;
+        nextScoreNet = false; assignedNetSection = -1; targetCoralStation = null;
+        currentReefTarget = null; targetCoral = null; releasedCoral = null; clearTarget = null;
+        state = AutoState.Waiting; reefNextPlan = Time.time + Mathf.Max(1f, scorePrepSeconds);
+        if (sharedMatch != null) sharedMatch.ClearCurrentTask();
     }
     private void ReefPlan()
     {
-        if (Time.time<reefNextPlan) return;
-        reefNextPlan=Time.time+1f;
-        if (sharedMatch==null || sharedMatch.alliance!=MapAlliance() || algaeNode==null || processor==null || reefTargets.Count!=36)
-        { ReefEvent("waiting", "Missing alliance state, controller, Processor or 36 mapped branches"); return; }
+        if (Time.time < reefNextPlan) return;
+        reefNextPlan = Time.time + 1f;
+        if (sharedMatch == null || sharedMatch.alliance != MapAlliance() || algaeNode == null || processor == null || coordinator == null || reefTargets.Count < 36)
+        { ReefEvent("waiting", "Missing alliance state, controller, Processor, Coordinator or mapped branches"); return; }
         if (!sharedMatch.allianceState.reefAlgaeInitialized) return;
-        if (reefOriginalAlgae.Count==0)
+        if (reefOriginalAlgae.Count == 0)
         {
-            for(int f=1;f<=6;f++) { var face=sharedMatch.GetReefFace(f); if(face!=null && face.algaePresent && face.algaePiece!=null) reefOriginalAlgae[f]=face.algaePiece; }
-            if (reefOriginalAlgae.Count!=6) { reefOriginalAlgae.Clear(); ReefEvent("waiting", "Requires six original Reef Algae at start"); return; }
+            for (int f = 1; f <= 6; f++)
+            {
+                var face = sharedMatch.GetReefFace(f);
+                if (face != null && face.algaePresent && face.algaePiece != null) reefOriginalAlgae[f] = face.algaePiece;
+            }
+            if (reefOriginalAlgae.Count != 6) { reefOriginalAlgae.Clear(); ReefEvent("waiting", "Requires six original Reef Algae at start"); return; }
         }
-        bool all=true; foreach(var t in reefTargets) if(!ReefOccupied(t)) { all=false; break; }
-        if(all && reefProcessed.Count==6) { ReefProgress(); ReefEvent("complete","All 36 branches occupied and six original Algae processed"); reefFinished=true; state=AutoState.Done; drivebase.Stop(); return; }
-        reefTaskStarted=Time.time;
-        if(algaeNode.HasPiece()) { reefTaskKey="algae "+reefFaceGoal; BeginAlgae(); return; }
-        ReefTarget best=null; float cost=float.PositiveInfinity;
-        foreach(var t in reefTargets)
+        reefTaskStarted = Time.time;
+        if (!coordinator.PlanNextTask(this))
         {
-            if(ReefOccupied(t) || (t.level!=CoralLevel.L4 && IsFaceBlocked(t.node)) || !ReefReady(BranchKey(t))) continue;
-            float d=Vector2.Distance(CurrentPosition(),t.positionXZ);
-            if(d<cost) { cost=d; best=t; }
+            ReefEvent("waiting", "No actionable task right now; rechecking");
         }
-        int faceGoal=0; float algaeCost=float.PositiveInfinity;
-        foreach(var n in fieldMap.reefL1ScoringNodes)
-        {
-            if(n.alliance!=MapAlliance() || reefProcessed.Contains(n.faceNumber) || !ReefReady("algae "+n.faceNumber)) continue;
-            var face=sharedMatch.GetReefFace(n.faceNumber);
-            var piece=reefOriginalAlgae[n.faceNumber];
-            if(piece==null) continue;
-            bool onReef=face!=null && face.algaePresent && face.algaePiece==piece;
-            if(!onReef && (piece.GetComponentInParent<RobotBase>()!=null || piece.transform.position.y>floorMaxHeight)) continue;
-            float d=Vector2.Distance(CurrentPosition(),onReef?n.positionXZ:ToXZ(piece.transform.position));
-            if(d<algaeCost) { algaeCost=d; faceGoal=n.faceNumber; }
-        }
-        if(!coralNode.HasPiece() && faceGoal!=0 && (best==null || algaeCost<=cost || FindNearestLooseCoral()==null))
-        {
-            reefFaceGoal=faceGoal; reefTaskKey="algae "+faceGoal;
-            ReefEvent("select",reefTaskKey);
-            var face=sharedMatch.GetReefFace(faceGoal);
-            if(face!=null && face.algaePresent && face.algaePiece==reefOriginalAlgae[faceGoal]) BeginAlgae();
-            else { reefFloorRecovery=true; groundTarget=reefOriginalAlgae[faceGoal]; algaeTarget=groundTarget; reefAlgaeAttempts++; ReefEvent("algae_intake_attempt","floor recovery "+faceGoal); BeginFloorPickup(); }
-            return;
-        }
-        if(best==null || (!coralNode.HasPiece() && FindNearestLooseCoral()==null)) { ReefEvent("waiting", "No accessible branch or loose Coral; rechecking"); return; }
-        clearTarget=best; reefTaskKey=BranchKey(best); coralScoringLevel=best.level;
-        ReefEvent("select",reefTaskKey);
-        ForceRobotMode(ReefscapeRobotMode.Coral); ForceRobotState(ReefscapeSetpoints.Stow);
-        if(coralNode.HasPiece()) StartDriveToClosestFreeBranch(); else state=AutoState.SearchingCoral;
     }
     private void StopClear(string reason)
     {
@@ -416,25 +379,19 @@ public class AutoDriver : MonoBehaviour
     private float preciseDriveMax = 0.22f;
 
     [SerializeField]
-    private float preciseDriveKp = 0.9f;
+    private float preciseDriveKp = 1.25f;
 
     [SerializeField]
-    private float preciseDriveKf = 0.2f;
-
-    [SerializeField]
-    private float preciseRotationKp = 0.03f;
-
-    [SerializeField]
-    private float preciseRotationKf = 0.02f;
+    private float preciseRotationKp = 0.020f;
 
     [SerializeField]
     private float preciseRotationMax = 0.35f;
 
     [SerializeField]
-    private float scorePrepSeconds = 0.65f;
+    private float scorePrepSeconds = 1.75f;
 
     [SerializeField]
-    private float scoreCheckDelay = 0.5f;
+    private float scoreCheckDelay = 1.00f;
 
     [SerializeField]
     private bool repeatCycles = true;
@@ -464,13 +421,141 @@ public class AutoDriver : MonoBehaviour
 
     private float stateStartTime;
 
-    private class ReefTarget
+    public class ReefTarget
     {
         public FieldMap2D.ReefScoringNode node;
 
         public BoxCollider scoringTrigger;
         public CoralLevel level;
         public Vector2 positionXZ;
+    }
+
+    public Vector2 PositionXZ => CurrentPosition();
+    public FieldMap2D.ReefAlliance MapAlliancePublic => MapAlliance();
+    public FieldMap2D FieldMap => fieldMap;
+    public bool IsCarryingCoral => coralNode != null && coralNode.HasPiece();
+    public bool IsCarryingAlgae => algaeNode != null && algaeNode.HasPiece();
+    public bool IsRunningAlgaeTask => algaeRunning || groundPhase != GroundPhase.Off;
+    public GameObject TargetCoral => targetCoral;
+    public ReefTarget ActiveCoralTarget => currentReefTarget ?? clearTarget;
+    public GameObject AlgaeTarget => algaeTarget;
+    public int ReefFaceGoal => reefFaceGoal;
+    public bool NextScoreNet => nextScoreNet;
+    public int AssignedNetSection => assignedNetSection;
+    public FieldMap2D.TaskLocation TargetCoralStation => targetCoralStation;
+    public IReadOnlyList<ReefTarget> ReefTargets => reefTargets;
+    public float BargeStandOff => bargeStandOff;
+    public float BargeHeadingOffset => bargeHeadingOffset;
+    public float FloorMaxHeight => floorMaxHeight;
+    public float GroundMinHeight => groundMinHeight;
+    public float GroundMaxHeight => groundMaxHeight;
+    public bool IsBranchOccupiedPublic(ReefTarget target) => ReefOccupied(target);
+    public ICollection<GameObject> GetPerceivedWithTag(string tag) => perception != null ? perception.GetAllWithTag(tag) : null;
+
+    public bool IsLooseCoralCandidate(GameObject coral)
+    {
+        if (coral == null || !coral.activeInHierarchy) return false;
+        if (coral.GetComponentInParent<RobotBase>() != null) return false;
+        if (IsCoralScoredOnReef(coral)) return false;
+        if (coral.transform.position.y > maxLooseCoralHeight) return false;
+        return coral.GetComponent<ReefscapeGamePieceController>() != null;
+    }
+
+    public void AssignCoralTask(ReefTarget target, GameObject looseCoral)
+    {
+        clearTarget = target;
+        coralScoringLevel = target.level;
+        targetCoral = looseCoral;
+        targetCoralStation = null;
+        reefTaskKey = BranchKey(target);
+        ReefEvent("select", reefTaskKey);
+        ForceRobotMode(ReefscapeRobotMode.Coral);
+        ForceRobotState(ReefscapeSetpoints.Stow);
+        if (IsCarryingCoral)
+        {
+            StartDriveToClosestFreeBranch();
+            return;
+        }
+        if (!PlanToTargetCoral())
+        {
+            reefOtherFailures++;
+            ReefReplan("Coral pickup path failed", true);
+            return;
+        }
+        state = AutoState.DrivingToCoral;
+    }
+
+    public void AssignCoralStationTask(ReefTarget target, FieldMap2D.TaskLocation station)
+    {
+        clearTarget = target;
+        coralScoringLevel = target.level;
+        targetCoral = null;
+        targetCoralStation = station;
+        reefTaskKey = BranchKey(target);
+        ReefEvent("select_station", $"{reefTaskKey} via {station.name}");
+        ForceRobotMode(ReefscapeRobotMode.Coral);
+        ForceRobotState(ReefscapeSetpoints.Stow);
+        if (!drivebase.GoTo(station.positionXZ, station.headingDegrees))
+        {
+            reefOtherFailures++;
+            ReefReplan("Coral station path failed", true);
+            return;
+        }
+        state = AutoState.SearchingCoral;
+    }
+
+    public void AssignAlgaeTask(int faceGoal, GameObject piece, bool scoreNet, int netSectionIndex)
+    {
+        reefFaceGoal = faceGoal;
+        algaeTarget = piece;
+        nextScoreNet = scoreNet;
+        assignedNetSection = netSectionIndex;
+        targetCoralStation = null;
+        reefTaskKey = (faceGoal > 0 ? "algae " + faceGoal : "field_algae") + (scoreNet ? " net" : " processor");
+        ReefEvent("select", reefTaskKey);
+
+        if (IsCarryingAlgae)
+        {
+            BeginAlgae(scoreNet, netSectionIndex);
+            return;
+        }
+
+        if (faceGoal > 0 && sharedMatch != null)
+        {
+            var face = sharedMatch.GetReefFace(faceGoal);
+            if (face != null && face.algaePresent && face.algaePiece == piece)
+            {
+                BeginAlgae(scoreNet, netSectionIndex);
+                return;
+            }
+        }
+
+        if (piece != null && piece.transform.position.y <= floorMaxHeight)
+        {
+            reefFloorRecovery = true;
+            groundTarget = piece;
+            reefAlgaeAttempts++;
+            ReefEvent("algae_intake_attempt", faceGoal > 0 ? "floor recovery " + faceGoal : "field floor algae");
+            BeginFloorPickup();
+        }
+        else if (piece != null)
+        {
+            reefAlgaeAttempts++;
+            ReefEvent("algae_intake_attempt", "stack algae");
+            BeginStackAlgaePickup(piece);
+        }
+    }
+
+    public void AssignAlgaeScoreDestination(bool scoreNet, int netSectionIndex)
+    {
+        nextScoreNet = scoreNet;
+        assignedNetSection = netSectionIndex;
+        targetCoralStation = null;
+        reefTaskKey = scoreNet ? "carried_algae net" : "carried_algae processor";
+        ReefEvent("select", reefTaskKey);
+        algaeRunning = true;
+        ForceRobotMode(ReefscapeRobotMode.Algae);
+        BeginProcessorPreparation();
     }
 
     private readonly List<ReefTarget> reefTargets =
@@ -615,7 +700,7 @@ public class AutoDriver : MonoBehaviour
     }
     private void FinishGround(string reason)
     {
-        if(IsCompleteReef) { reefAlgaeFailures++; ReefReplan(reason,true); return; }
+        if (IsCompleteReef) { reefAlgaeFailures++; ReefReplan(reason, true); return; }
         drivebase.Stop(); robot.AutonomousGroundAlgaeIntake = false;
         robot.AutonomousHoldGroundIntakePose = false;
         robot.AutonomousDelayAlgaeHome = false;
@@ -684,13 +769,26 @@ public class AutoDriver : MonoBehaviour
             if (d < best && d > groundFinalDistance) { best = d; groundTarget = piece; }
         }
         if (groundTarget == null) { FinishGround("No elevated Algae found in height range."); return; }
-        groundDirection = (ToXZ(groundTarget.transform.position) - CurrentPosition()).normalized;
+        BeginStackAlgaePickup(groundTarget);
+    }
+
+    private void BeginStackAlgaePickup(GameObject piece)
+    {
+        groundTarget = piece;
+        algaeTarget = piece;
+        reefFloorRecovery = false;
+        Vector2 pieceXZ = ToXZ(groundTarget.transform.position);
+        Vector2 delta = pieceXZ - CurrentPosition();
+        if (delta.sqrMagnitude < 0.0001f) { FinishGround("Elevated Algae too close"); return; }
+        groundDirection = delta.normalized;
         algaeHeading = HeadingFromDirection(groundDirection);
-        algaeGoal = ToXZ(groundTarget.transform.position) - groundDirection * groundPrepDistance;
+        algaeGoal = pieceXZ - groundDirection * groundPrepDistance;
+        ForceRobotMode(ReefscapeRobotMode.Algae);
+        ForceRobotState(ReefscapeSetpoints.Stow);
         Debug.Log($"GROUND ALGAE: target {groundTarget.name}, height {groundTarget.transform.position.y:F3} m");
         if (!drivebase.GoTo(algaeGoal, algaeHeading, algaePositionTolerance, algaeHeadingTolerance, true))
         { FinishGround("Preparation path failed"); return; }
-        sharedMatch.SetCurrentTask(MatchState.RobotTask.AcquireAlgae, groundTarget.name);
+        if (sharedMatch != null) sharedMatch.SetCurrentTask(MatchState.RobotTask.AcquireAlgae, groundTarget.name);
         GroundTransition(GroundPhase.Drive);
     }
     private void UpdateGroundTest()
@@ -774,18 +872,18 @@ public class AutoDriver : MonoBehaviour
             case GroundPhase.Approach:
                 if (algaeNode.HasPiece())
                 { drivebase.Stop(); robot.AutonomousGroundAlgaeIntake = false; groundStart = CurrentPosition(); GroundTransition(GroundPhase.Retreat); }
-                else if (elapsed > groundApproachTimeout || Vector2.Dot(CurrentPosition()-groundStart, groundDirection) >= Mathf.Max(0f, groundPrepDistance-((IsFloorTest || reefFloorRecovery) ? floorFinalDistance : groundFinalDistance)))
+                else if (elapsed > groundApproachTimeout || Vector2.Dot(CurrentPosition() - groundStart, groundDirection) >= Mathf.Max(0f, groundPrepDistance - ((IsFloorTest || reefFloorRecovery) ? floorFinalDistance : groundFinalDistance)))
                     FinishGround("Acquisition not confirmed");
                 break;
             case GroundPhase.Retreat:
                 if (!algaeNode.HasPiece()) { FinishGround("Lost Algae during retreat"); return; }
-                if (Vector2.Dot(groundStart-CurrentPosition(), groundDirection) >= algaeRetreatDistance)
+                if (Vector2.Dot(groundStart - CurrentPosition(), groundDirection) >= algaeRetreatDistance)
                 {
                     drivebase.Stop();
                     robot.AutonomousGroundAlgaeIntake = false;
                     robot.AutonomousDelayAlgaeHome = false;
                     if (IsFloorTest) { FinishGround("Floor Algae reacquired successfully"); return; }
-                    robot.AutonomousHoldGroundIntakePose=false; reefFloorRecovery=false;
+                    robot.AutonomousHoldGroundIntakePose = false; reefFloorRecovery = false;
                     groundPhase = GroundPhase.Off;
                     algaeRunning = true;
                     Debug.Log("GROUND ALGAE: Acquired; beginning scoring");
@@ -859,18 +957,18 @@ public class AutoDriver : MonoBehaviour
 
     private void Update()
     {
-        if (IsL1Test && l1Active && (state == AutoState.Done || Time.time-l1CycleStarted > l1AttemptTimeout)) { StopL1("Incomplete: task timeout or interruption; pending release="+l1Pending); return; }
+        if (IsL1Test && l1Active && (state == AutoState.Done || Time.time - l1CycleStarted > l1AttemptTimeout)) { StopL1("Incomplete: task timeout or interruption; pending release=" + l1Pending); return; }
         if (IsCompleteReef && reefActive)
         {
             if (reefFinished) return;
-            if(sharedMatch!=null && sharedMatch.matchTimeRemaining>0f) reefClockSeen=true;
-            if(reefClockSeen && sharedMatch.matchTimeRemaining<=0f) { ReefReplan("Match time expired",false); ReefProgress(); reefFinished=true; return; }
-            if(Time.time>=reefNextProgress) { reefNextProgress=Time.time+reefProgressInterval; ReefProgress(); }
-            if(!algaeRunning && groundPhase==GroundPhase.Off)
+            if (sharedMatch != null && sharedMatch.matchTimeRemaining > 0f) reefClockSeen = true;
+            if (reefClockSeen && sharedMatch.matchTimeRemaining <= 0f) { ReefReplan("Match time expired", false); ReefProgress(); reefFinished = true; return; }
+            if (Time.time >= reefNextProgress) { reefNextProgress = Time.time + reefProgressInterval; ReefProgress(); }
+            if (!algaeRunning && groundPhase == GroundPhase.Off)
             {
-                if(state==AutoState.Waiting) { ReefPlan(); return; }
-                if(state==AutoState.Done || (state==AutoState.SearchingCoral && coralNode.HasPiece()) || Time.time-reefTaskStarted>reefCoralTaskTimeout)
-                { reefOtherFailures++; ReefReplan("Coral task interrupted or timed out: "+state,true); return; }
+                if (state == AutoState.Waiting) { ReefPlan(); return; }
+                if (state == AutoState.Done || (state == AutoState.SearchingCoral && coralNode.HasPiece()) || Time.time - reefTaskStarted > reefCoralTaskTimeout)
+                { reefOtherFailures++; ReefReplan("Coral task interrupted or timed out: " + state, true); return; }
             }
         }
         if (groundPhase != GroundPhase.Off) { UpdateGroundTest(); return; }
@@ -948,7 +1046,7 @@ public class AutoDriver : MonoBehaviour
                 if (Vector2.Dot(CurrentPosition() - coralRetreatStart, coralOutward) >= coralRetreatDistance)
                 {
                     drivebase.Stop();
-                    if (IsL1Test) robot.ReleaseReefIntakePose();
+                    if (currentReefTarget != null && currentReefTarget.level == CoralLevel.L1) robot.ReleaseReefIntakePose();
                     ForceRobotState(ReefscapeSetpoints.Stow);
                     state = AutoState.CoralPostStow; stateStartTime = Time.time;
                 }
@@ -1032,109 +1130,71 @@ public class AutoDriver : MonoBehaviour
 
     private void SearchForCoral()
     {
-        targetCoral =
-            FindNearestLooseCoral();
-
-
-        if (targetCoral == null)
+        if (IsCompleteReef)
         {
-            return;
+            targetCoral = coordinator != null ? coordinator.FindBestLooseCoral(this) : FindNearestLooseCoral();
+            if (targetCoral == null)
+            {
+                if (targetCoralStation == null && coordinator != null)
+                {
+                    targetCoralStation = coordinator.FindBestCoralStation(this);
+                    if (targetCoralStation != null)
+                    {
+                        drivebase.GoTo(targetCoralStation.positionXZ, targetCoralStation.headingDegrees);
+                    }
+                }
+                else if (targetCoralStation != null && !drivebase.IsDriving() &&
+                    Vector2.Distance(CurrentPosition(), targetCoralStation.positionXZ) > 0.35f)
+                {
+                    drivebase.GoTo(targetCoralStation.positionXZ, targetCoralStation.headingDegrees);
+                }
+                return;
+            }
+            targetCoralStation = null;
         }
-
+        else
+        {
+            targetCoral = FindNearestLooseCoral();
+            if (targetCoral == null)
+            {
+                return;
+            }
+        }
 
         Debug.Log(
             $"AUTODRIVER: closest Coral = " +
             $"{targetCoral.transform.position}"
         );
 
-
         if (!PlanToTargetCoral())
         {
-            if(IsCompleteReef) { reefOtherFailures++; ReefReplan("Coral pickup path failed",true); return; }
+            if (IsCompleteReef) { reefOtherFailures++; ReefReplan("Coral pickup path failed", true); return; }
             targetCoral = null;
-
             return;
         }
 
-
-        state =
-            AutoState.DrivingToCoral;
+        state = AutoState.DrivingToCoral;
     }
-
 
     private GameObject FindNearestLooseCoral()
     {
-        ICollection<GameObject> corals =
-            perception.GetAllWithTag("Coral");
-
-
-        if (corals == null)
-            return null;
-
+        ICollection<GameObject> corals = perception.GetAllWithTag("Coral");
+        if (corals == null) return null;
 
         GameObject best = null;
-
-        float bestDistance =
-            float.PositiveInfinity;
-
+        float bestDistance = float.PositiveInfinity;
+        Vector2 current = CurrentPosition();
 
         foreach (GameObject coral in corals)
         {
-            if (coral == null)
-                continue;
-
-            if (!coral.activeInHierarchy)
-                continue;
-
-            if (
-                coral.GetComponentInParent<
-                    RobotBase
-                >() != null)
-            {
-                continue;
-            }
-
-            if (IsCoralScoredOnReef(coral))
-                continue;
-
-            if (
-                coral.transform.position.y >
-                maxLooseCoralHeight)
-            {
-                continue;
-            }
-
-
-            ReefscapeGamePieceController
-                controller =
-                    coral.GetComponent<
-                        ReefscapeGamePieceController
-                    >();
-
-
-            if (controller == null)
-                continue;
-
-
-            float distance =
-                (
-                    ToXZ(
-                        coral.transform.position
-                    ) -
-                    CurrentPosition()
-                ).sqrMagnitude;
-
-
+            if (!IsLooseCoralCandidate(coral)) continue;
+            float distance = (ToXZ(coral.transform.position) - current).sqrMagnitude;
             if (distance < bestDistance)
             {
-                bestDistance =
-                    distance;
-
-                best =
-                    coral;
+                bestDistance = distance;
+                best = coral;
             }
         }
-
 
         return best;
     }
@@ -1341,7 +1401,7 @@ public class AutoDriver : MonoBehaviour
                 "AUTODRIVER: failed to claim Coral."
             );
 
-            if(IsCompleteReef) { reefOtherFailures++; ReefReplan("Coral intake claim failed",true); return; }
+            if (IsCompleteReef) { reefOtherFailures++; ReefReplan("Coral intake claim failed", true); return; }
             targetCoral = null;
 
             state =
@@ -1489,9 +1549,10 @@ public class AutoDriver : MonoBehaviour
 
     // scoring targets
 
-    private void BuildReefTargets()
+    private void BuildReefTargets(bool includeL1 = false)
     {
         reefTargets.Clear();
+        l1Targets.Clear();
 
 
         FieldMap2D.ReefAlliance
@@ -1607,6 +1668,52 @@ public class AutoDriver : MonoBehaviour
                 });
             }
         }
+
+        if (includeL1)
+        {
+            BuildL1Targets();
+            reefTargets.AddRange(l1Targets);
+        }
+    }
+
+    private void BuildL1Targets()
+    {
+        FieldInfo field = typeof(Games.Reefscape.Scoring.TroughScorer)
+            .GetField("troughTriggers", BindingFlags.Instance | BindingFlags.NonPublic);
+        BoxCollider[] boxes = null;
+        foreach (var scorer in FindObjectsByType<Games.Reefscape.Scoring.TroughScorer>(FindObjectsSortMode.None))
+        {
+            if (scorer.Alliance == robot.Alliance)
+            {
+                boxes = field?.GetValue(scorer) as BoxCollider[];
+                break;
+            }
+        }
+        if (boxes == null) return;
+
+        var used = new HashSet<BoxCollider>();
+        for (int face = 1; face <= 6; face++)
+        {
+            var n = fieldMap.GetReefL1ScoringNode(MapAlliance(), face);
+            if (n == null) continue;
+            BoxCollider best = null;
+            float distance = float.PositiveInfinity;
+            foreach (BoxCollider box in boxes)
+            {
+                if (box == null) continue;
+                float d = Vector2.Distance(n.positionXZ, ToXZ(box.transform.TransformPoint(box.center)));
+                if (d < distance) { distance = d; best = box; }
+            }
+            if (best == null || !used.Add(best)) continue;
+            float h = n.headingDegrees * Mathf.Deg2Rad;
+            l1Targets.Add(new ReefTarget
+            {
+                node = new FieldMap2D.ReefScoringNode(n.name, n.alliance, face, FieldMap2D.ReefBranchSide.Left, n.positionXZ, n.headingDegrees),
+                level = CoralLevel.L1,
+                scoringTrigger = best,
+                positionXZ = n.positionXZ - new Vector2(Mathf.Sin(h), Mathf.Cos(h)) * l1ApproachOffset
+            });
+        }
     }
 
 
@@ -1648,9 +1755,8 @@ public class AutoDriver : MonoBehaviour
 
     private bool IsFaceBlocked(FieldMap2D.ReefScoringNode node)
     {
-        var match = FindFirstObjectByType<MatchState>();
-        if (match != null && match.alliance == node.alliance && match.allianceState.reefAlgaeInitialized)
-            return match.IsReefAlgaePresent(node.faceNumber);
+        MatchState match = sharedMatch != null ? sharedMatch : FindFirstObjectByType<MatchState>();
+        if (match != null) return match.IsFaceBlocked(node, fieldMap);
         return AlgaeMatchStateSync.FindFaceAlgae(fieldMap.GetReefL1ScoringNode(node.alliance, node.faceNumber)) != null;
     }
 
@@ -1716,7 +1822,7 @@ public class AutoDriver : MonoBehaviour
 
     private void StartDriveToClosestFreeBranch()
     {
-        currentReefTarget = IsL1Test ? l1Targets[l1Face-1] : FindClosestFreeBranch();
+        currentReefTarget = IsL1Test ? l1Targets[l1Face - 1] : FindClosestFreeBranch();
         if (scoringPreloadedCoral && currentReefTarget == null)
         {
             CoralLevel original = coralScoringLevel;
@@ -1954,8 +2060,8 @@ public class AutoDriver : MonoBehaviour
             float speed =
                 Mathf.Clamp(
                     distance *
-                    preciseDriveKp + preciseDriveKf,
-                    0.01f,
+                    preciseDriveKp,
+                    0.025f,
                     preciseDriveMax
                 );
 
@@ -1975,7 +2081,7 @@ public class AutoDriver : MonoBehaviour
             rotation =
                 -Mathf.Clamp(
                     headingError *
-                    preciseRotationKp + preciseRotationKf * Mathf.Sign(headingError),
+                    preciseRotationKp,
                     -preciseRotationMax,
                     preciseRotationMax
                 );
@@ -2004,12 +2110,12 @@ public class AutoDriver : MonoBehaviour
 
 
         // L1: retain the loaded Stow pose used during approach, including extension.
-        if (IsL1Test)
+        if (currentReefTarget.level == CoralLevel.L1)
         {
             robot.LockReefIntakePose();
             state = AutoState.PreparingScore;
             stateStartTime = Time.time;
-            Debug.Log("L1 TEST: holding approach pose; no scoring extension");
+            Debug.Log("L1: holding approach pose; no scoring extension");
             return;
         }
 
@@ -2065,7 +2171,7 @@ public class AutoDriver : MonoBehaviour
 
         if (!coralNode.HasPiece())
         {
-            if (IsL1Test) robot.CancelReefPoseLock();
+            if (currentReefTarget != null && currentReefTarget.level == CoralLevel.L1) robot.CancelReefPoseLock();
             state =
                 AutoState.SearchingCoral;
 
@@ -2092,7 +2198,7 @@ public class AutoDriver : MonoBehaviour
         {
             Vector3 piece = coralNode.controller.transform.position;
             Vector3 branch = currentReefTarget.scoringTrigger.transform.TransformPoint(currentReefTarget.scoringTrigger.center);
-            Debug.Log($"CORAL ALIGN: {currentReefTarget.level}, piece={piece:F3}, branch={branch:F3}, world delta={branch-piece:F3}");
+            Debug.Log($"CORAL ALIGN: {currentReefTarget.level}, piece={piece:F3}, branch={branch:F3}, world delta={branch - piece:F3}");
         }
         ReleaseCoral();
     }
@@ -2134,7 +2240,7 @@ public class AutoDriver : MonoBehaviour
             );
 
 
-        bool released = IsL1Test
+        bool released = currentReefTarget.level == CoralLevel.L1
             ? robot.TryAutonomousL1Outtake(l1ReleaseForce, releasedCoral,
                 currentReefTarget.scoringTrigger.transform.TransformPoint(currentReefTarget.scoringTrigger.center),
                 l1EjectionAngle)
@@ -2153,7 +2259,7 @@ public class AutoDriver : MonoBehaviour
 
 
         if (IsL1Test) { l1Attempts++; l1FaceAttempts++; l1Pending = true; L1Log("release", currentReefTarget.node.name); }
-        if(IsCompleteReef) { reefCoralAttempts++; ReefEvent("coral_release",reefTaskKey); }
+        if (IsCompleteReef) { reefCoralAttempts++; ReefEvent("coral_release", reefTaskKey); }
         Debug.Log(
             $"AUTODRIVER: released Coral at " +
             $"{currentReefTarget.node.name} {currentReefTarget.level}"
@@ -2225,7 +2331,7 @@ public class AutoDriver : MonoBehaviour
         }
 
 
-        if(IsCompleteReef) ReefEvent("coral_initial_check", success ? "occupied" : "not yet confirmed");
+        if (IsCompleteReef) ReefEvent("coral_initial_check", success ? "occupied" : "not yet confirmed");
         lastCoralScoreSuccess = success;
         float heading = currentReefTarget.node.headingDegrees * Mathf.Deg2Rad;
         coralOutward = -new Vector2(Mathf.Sin(heading), Mathf.Cos(heading));
@@ -2240,9 +2346,9 @@ public class AutoDriver : MonoBehaviour
     {
         if (IsL1Test) { FinishL1(); return; }
         bool success = lastCoralScoreSuccess;
-        if(IsCompleteReef)
+        if (IsCompleteReef)
         {
-            success=IsSpecificCoralInBranch(releasedCoral,currentReefTarget) && !coralNode.HasPiece();
+            success = IsSpecificCoralInBranch(releasedCoral, currentReefTarget) && !coralNode.HasPiece();
             string key = BranchKey(currentReefTarget);
             if (!success)
             {
@@ -2251,8 +2357,8 @@ public class AutoDriver : MonoBehaviour
                 reefBranchMisses[key] = misses + 1;
             }
             else reefBranchMisses.Remove(key);
-            ReefEvent(success?"coral_score_success":"coral_score_failed",reefTaskKey);
-            ReefReplan(success?"Coral retained":"Coral missed or fell",!success); return;
+            ReefEvent(success ? "coral_score_success" : "coral_score_failed", reefTaskKey);
+            ReefReplan(success ? "Coral retained" : "Coral missed or fell", !success); return;
         }
         if (IsClearTest)
         {
@@ -2326,158 +2432,46 @@ public class AutoDriver : MonoBehaviour
 
     // On branch?
 
-    private bool IsBranchOccupied(
-        ReefTarget target)
+    private bool IsBranchOccupied(ReefTarget target)
     {
-        if (
-            target == null ||
-            target.scoringTrigger == null)
+        if (target == null || target.level == CoralLevel.L1) return false;
+        return TriggerContainsCoral(target.scoringTrigger);
+    }
+
+    private bool IsCoralScoredOnReef(GameObject coral)
+    {
+        if (coral == null) return false;
+        foreach (ReefTarget target in reefTargets)
         {
-            return false;
+            if (IsSpecificCoralInBranch(coral, target)) return true;
         }
-
-
-        BoxCollider box =
-            target.scoringTrigger;
-
-
-        Vector3 center =
-            box.transform.TransformPoint(
-                box.center
-            );
-
-
-        Vector3 scale =
-            box.transform.lossyScale;
-
-
-        Vector3 halfExtents =
-            new Vector3(
-                Mathf.Abs(
-                    box.size.x *
-                    scale.x
-                ),
-                Mathf.Abs(
-                    box.size.y *
-                    scale.y
-                ),
-                Mathf.Abs(
-                    box.size.z *
-                    scale.z
-                )
-            ) * 0.5f;
-
-
-        Collider[] hits =
-            Physics.OverlapBox(
-                center,
-                halfExtents,
-                box.transform.rotation
-            );
-
-
-        foreach (Collider hit in hits)
-        {
-            if (hit.CompareTag("Coral"))
-            {
-                return true;
-            }
-        }
-
-
         return false;
     }
 
-
-    private bool IsCoralScoredOnReef(
-        GameObject coral)
+    private bool IsSpecificCoralInBranch(GameObject coral, ReefTarget target)
     {
-        if (coral == null)
-            return false;
-
-
-        foreach (
-            ReefTarget target
-            in reefTargets)
-        {
-            if (
-                IsSpecificCoralInBranch(
-                    coral,
-                    target
-                ))
-            {
-                return true;
-            }
-        }
-
-
-        return false;
+        if (coral == null || target == null) return false;
+        return TriggerContainsCoral(target.scoringTrigger, coral);
     }
 
-
-    private bool IsSpecificCoralInBranch(
-        GameObject coral,
-        ReefTarget target)
+    private bool TriggerContainsCoral(BoxCollider box, GameObject specificCoral = null)
     {
-        if (
-            coral == null ||
-            target == null ||
-            target.scoringTrigger == null)
-        {
-            return false;
-        }
+        if (box == null) return false;
+        Vector3 center = box.transform.TransformPoint(box.center);
+        Vector3 scale = box.transform.lossyScale;
+        Vector3 halfExtents = new Vector3(
+            Mathf.Abs(box.size.x * scale.x),
+            Mathf.Abs(box.size.y * scale.y),
+            Mathf.Abs(box.size.z * scale.z)) * 0.5f;
 
-
-        BoxCollider box =
-            target.scoringTrigger;
-
-
-        Vector3 center =
-            box.transform.TransformPoint(
-                box.center
-            );
-
-
-        Vector3 scale =
-            box.transform.lossyScale;
-
-
-        Vector3 halfExtents =
-            new Vector3(
-                Mathf.Abs(
-                    box.size.x *
-                    scale.x
-                ),
-                Mathf.Abs(
-                    box.size.y *
-                    scale.y
-                ),
-                Mathf.Abs(
-                    box.size.z *
-                    scale.z
-                )
-            ) * 0.5f;
-
-
-        Collider[] hits =
-            Physics.OverlapBox(
-                center,
-                halfExtents,
-                box.transform.rotation
-            );
-
-
+        Collider[] hits = Physics.OverlapBox(center, halfExtents, box.transform.rotation);
         foreach (Collider hit in hits)
         {
-            if (
-                hit.CompareTag("Coral") &&
-                hit.gameObject == coral)
+            if (hit.CompareTag("Coral") && (specificCoral == null || hit.gameObject == specificCoral))
             {
                 return true;
             }
         }
-
-
         return false;
     }
 
@@ -2731,27 +2725,14 @@ public class AutoDriver : MonoBehaviour
 
     private Vector2 GetAllianceReefCenter()
     {
-        if (
-            robot.Alliance ==
-            Alliance.Blue)
-        {
-            return new Vector2(
-                4.298872f,
-                0f
-            );
-        }
-
-
-        return new Vector2(
-            -4.298872f,
-            0f
-        );
+        return fieldMap.GetAllianceReefCenter(MapAlliance());
     }
 
-    private void BeginAlgae()
+    private void BeginAlgae(bool scoreNet = false, int netSectionIndex = -1)
     {
         algaeRunning = true;
-        nextScoreNet = false;
+        nextScoreNet = scoreNet;
+        assignedNetSection = netSectionIndex;
         combinedScores = 0;
         algaeNode = robotGamePieceController.GetPieceByName("Algae");
         sharedMatch = FindFirstObjectByType<MatchState>();
@@ -2770,11 +2751,11 @@ public class AutoDriver : MonoBehaviour
     private void SetAlgaePhase(AlgaePhase phase) { algaePhase = phase; algaeSince = Time.time; Debug.Log("ALGAE: " + phase); }
     private void StopAlgae(string reason)
     {
-        if(IsCompleteReef)
+        if (IsCompleteReef)
         {
-            if(algaePhase==AlgaePhase.Release || algaePhase==AlgaePhase.Verify || algaePhase==AlgaePhase.ProcessorApproach || algaePhase==AlgaePhase.ProcessorAlign || algaePhase==AlgaePhase.ProcessorDrive || algaePhase==AlgaePhase.ProcessorPrepare || algaePhase==AlgaePhase.ProcessorStagePrepare) reefProcessorFailures++;
+            if (algaePhase == AlgaePhase.Release || algaePhase == AlgaePhase.Verify || algaePhase == AlgaePhase.ProcessorApproach || algaePhase == AlgaePhase.ProcessorAlign || algaePhase == AlgaePhase.ProcessorDrive || algaePhase == AlgaePhase.ProcessorPrepare || algaePhase == AlgaePhase.ProcessorStagePrepare) reefProcessorFailures++;
             else reefOtherFailures++;
-            ReefReplan(reason,true); return;
+            ReefReplan(reason, true); return;
         }
         robot.CancelReefPoseLock();
         robot.AutonomousDelayAlgaeHome = false;
@@ -2816,14 +2797,7 @@ public class AutoDriver : MonoBehaviour
     private void DriveProcessor()
     {
         // Use actual alliance scorer position to select the correct mapped opening.
-        FieldMap2D.TaskLocation best = null;
-        float distance = float.PositiveInfinity;
-        foreach (var task in fieldMap.taskLocations)
-        {
-            if (task.type != FieldMap2D.TaskType.Processor) continue;
-            float d = Vector2.Distance(task.positionXZ, ToXZ(processor.transform.position));
-            if (d < distance) { distance = d; best = task; }
-        }
+        FieldMap2D.TaskLocation best = fieldMap.GetNearestProcessorLocation(ToXZ(processor.transform.position));
         if (best == null) { StopAlgae("No Processor map location"); return; }
         float sign = Mathf.Sign(best.positionXZ.y);
         processorInward = new Vector2(0, sign);
@@ -2836,17 +2810,21 @@ public class AutoDriver : MonoBehaviour
     }
     private void DriveNet()
     {
-        string regionName = robot.Alliance == Alliance.Blue ? "Blue Barge Scoring Region" : "Red Barge Scoring Region";
-        var region = fieldMap.taskRegions.Find(r => r.type == FieldMap2D.TaskType.Net && r.name == regionName);
-        if (region == null || region.vertices.Count == 0) { StopAlgae("Alliance Net region missing"); return; }
-        Vector2 center = Vector2.zero;
-        foreach (var vertex in region.vertices) center += vertex;
-        center /= region.vertices.Count;
-        float side = robot.Alliance == Alliance.Blue ? 1f : -1f;
-        algaeGoal = center + new Vector2(side * bargeStandOff, 0f);
-        algaeHeading = (side > 0 ? -90f : 90f) + bargeHeadingOffset;
+        if (!fieldMap.TryGetBargeScoringPose(
+                MapAlliance(),
+                assignedNetSection,
+                FieldMap2D.BargeScoringSectionCount,
+                bargeStandOff,
+                bargeHeadingOffset,
+                out algaeGoal,
+                out algaeHeading))
+        {
+            StopAlgae("Alliance Net region missing");
+            return;
+        }
         ForceRobotState(ReefscapeSetpoints.Stow);
-        sharedMatch.SetCurrentTask(MatchState.RobotTask.ScoreAlgaeNet, regionName);
+        sharedMatch.SetCurrentTask(MatchState.RobotTask.ScoreAlgaeNet,
+            robot.Alliance == Alliance.Blue ? "Blue Barge Scoring Region" : "Red Barge Scoring Region");
         if (!drivebase.GoTo(algaeGoal, algaeHeading, processorPositionTolerance, processorHeadingTolerance, true))
         { StopAlgae("Net path failed; check stand-off clearance"); return; }
         SetAlgaePhase(AlgaePhase.NetDrive);
@@ -2875,7 +2853,11 @@ public class AutoDriver : MonoBehaviour
     }
     private void ReselectAlgae(string reason, bool failed)
     {
-        if(IsCompleteReef) { if(algaePhase==AlgaePhase.Intake || algaePhase==AlgaePhase.CaptureWait) reefAlgaeFailures++; else reefOtherFailures++; ReefEvent("algae_failure",reason); }
+        if (IsCompleteReef)
+        {
+            if (algaePhase == AlgaePhase.Intake || algaePhase == AlgaePhase.CaptureWait) reefAlgaeFailures++;
+            else reefOtherFailures++; ReefEvent("algae_failure", reason); 
+        }
         robot.AutonomousReefAlgaeIntake = false;
         if (failed && algaeFace > 0) failedAlgaeFaces.Add(algaeFace);
         Debug.LogWarning($"ALGAE: Face {algaeFace}: {reason}; selecting another target.");
@@ -2890,7 +2872,7 @@ public class AutoDriver : MonoBehaviour
     }
     private void FinishFailedAlgae()
     {
-        if(IsCompleteReef) { ReefReplan("Algae acquisition recovery finished",true); return; }
+        if (IsCompleteReef) { ReefReplan("Algae acquisition recovery finished", true); return; }
         robot.CancelReefPoseLock();
         robot.AutonomousDelayAlgaeHome = false;
         ForceRobotState(ReefscapeSetpoints.Stow);
@@ -2919,7 +2901,10 @@ public class AutoDriver : MonoBehaviour
 
     private void OnDisable()
     {
-        if (l1Active) { L1Log("stopped", "Autonomy disabled; pending release="+l1Pending); l1Active=false; }
+        if (coordinator != null) coordinator.UnregisterRobot(this);
+        reefFaceGoal = 0; algaeTarget = null; groundTarget = null;
+        clearTarget = null; currentReefTarget = null; targetCoral = null; targetCoralStation = null;
+        if (l1Active) { L1Log("stopped", "Autonomy disabled; pending release=" + l1Pending); l1Active = false; }
         if (reefActive && !reefFinished) ReefEvent("stopped", "Autonomy disabled");
         if (robot != null) { robot.CancelReefPoseLock(); robot.AutonomousGroundAlgaeIntake = false; robot.AutonomousReefAlgaeIntake = false; robot.AutonomousLowAlgaeCarry = false; robot.AutonomousDelayAlgaeHome = false; }
         if (drivebase != null) drivebase.Stop();
@@ -2952,7 +2937,7 @@ public class AutoDriver : MonoBehaviour
         if (acquiring && elapsed > (algaePhase == AlgaePhase.Drive ? 60f : algaeTimeout))
         { ReselectAlgae($"Timeout in {algaePhase}; position error={Vector2.Distance(CurrentPosition(), algaeGoal):F3} m", true); return; }
         if (algaePhase == AlgaePhase.FailedRetreat && elapsed > algaeTimeout)
-        { if(IsCompleteReef) { reefOtherFailures++; ReefReplan("Recovery retreat timeout",true); return; } drivebase.Stop(); SetAlgaePhase(AlgaePhase.Done); sharedMatch.ClearCurrentTask(); Debug.LogWarning("ALGAE: Recovery retreat timeout; mechanism held."); return; }
+        { if (IsCompleteReef) { reefOtherFailures++; ReefReplan("Recovery retreat timeout", true); return; } drivebase.Stop(); SetAlgaePhase(AlgaePhase.Done); sharedMatch.ClearCurrentTask(); Debug.LogWarning("ALGAE: Recovery retreat timeout; mechanism held."); return; }
         if (elapsed > (algaePhase == AlgaePhase.Drive || algaePhase == AlgaePhase.ProcessorDrive || algaePhase == AlgaePhase.NetDrive ? 60f : algaeTimeout)) { StopAlgae($"Timeout in {algaePhase}; position error={Vector2.Distance(CurrentPosition(), algaeGoal):F3} m, heading error={Mathf.DeltaAngle(transform.eulerAngles.y, algaeHeading):F2} deg"); return; }
         switch (algaePhase)
         {
@@ -2984,11 +2969,14 @@ public class AutoDriver : MonoBehaviour
                 if (!drivebase.GoTo(algaeGoal, algaeHeading, algaePositionTolerance, algaeHeadingTolerance, true)) { ReselectAlgae("Reef path failed; check exact goal clearance", true); return; }
                 SetAlgaePhase(AlgaePhase.Drive); break;
             case AlgaePhase.Drive:
-                if (!drivebase.IsDriving()) { BeginReefIntake(); } break;
+                if (!drivebase.IsDriving()) { BeginReefIntake(); }
+                break;
             case AlgaePhase.Align:
-                if (AlignAlgae()) { BeginReefIntake(); } break;
+                if (AlignAlgae()) { BeginReefIntake(); }
+                break;
             case AlgaePhase.Prepare:
-                if (elapsed >= ActiveAlgaePrepTime) { robot.LockReefIntakePose(); algaeCreepStart = CurrentPosition(); robot.AutonomousReefAlgaeIntake = true; if(IsCompleteReef) { reefAlgaeAttempts++; ReefEvent("algae_intake_attempt",reefTaskKey); } SetAlgaePhase(AlgaePhase.Intake); } break;
+                if (elapsed >= ActiveAlgaePrepTime) { robot.LockReefIntakePose(); algaeCreepStart = CurrentPosition(); robot.AutonomousReefAlgaeIntake = true; if (IsCompleteReef) { reefAlgaeAttempts++; ReefEvent("algae_intake_attempt", reefTaskKey); } SetAlgaePhase(AlgaePhase.Intake); }
+                break;
             case AlgaePhase.Intake:
                 if (elapsed >= algaeCreepTimeout) ReselectAlgae("Creep ended without capture", true);
                 break;
@@ -3012,6 +3000,7 @@ public class AutoDriver : MonoBehaviour
                     robot.AutonomousLowAlgaeCarry = false;
                     ForceRobotState(IsFloorTest || nextScoreNet || !processorPoseForTransport ? ReefscapeSetpoints.Stow : ReefscapeSetpoints.Processor);
                     robot.ReleaseReefIntakePose();
+                    if (IsCompleteReef) reefFaceGoal = 0;
                     Debug.Log($"ALGAE: {backedAway:F2} m clearance; slowly transitioning arm, wrist and extension");
                     SetAlgaePhase(AlgaePhase.ReefCarryTransition);
                 }
@@ -3026,7 +3015,8 @@ public class AutoDriver : MonoBehaviour
                 if (elapsed >= scorePrepSeconds && algaeNode.atTarget) DriveProcessor(); break;
             case AlgaePhase.ProcessorDrive:
                 if (!algaeNode.HasPiece()) { StopAlgae("Lost Algae"); return; }
-                if (!drivebase.IsDriving()) { drivebase.Stop(); SetAlgaePhase(AlgaePhase.ProcessorAlign); } break;
+                if (!drivebase.IsDriving()) { drivebase.Stop(); SetAlgaePhase(AlgaePhase.ProcessorAlign); }
+                break;
             case AlgaePhase.ProcessorAlign:
                 if (!algaeNode.HasPiece()) { StopAlgae("Lost Algae at Processor staging"); return; }
                 if (AlignProcessor())
@@ -3063,7 +3053,7 @@ public class AutoDriver : MonoBehaviour
             case AlgaePhase.Release:
                 if (!algaeNode.HasPiece()) { StopAlgae("Lost Algae before release"); return; }
                 if (elapsed < scorePrepSeconds || !algaeNode.atTarget) break;
-                if(IsCompleteReef && algaeNode.controller!=null) algaeTarget=algaeNode.controller.gameObject;
+                if (IsCompleteReef && algaeNode.controller != null) algaeTarget = algaeNode.controller.gameObject;
                 processorBefore = processor.GetScoredAlgaeCount();
                 if (algaeNode.ReleaseGamePieceWithForce(new Vector3(0, algaeReleaseForce, 0))) SetAlgaePhase(AlgaePhase.Verify);
                 break;
@@ -3081,6 +3071,7 @@ public class AutoDriver : MonoBehaviour
                 if (!algaeNode.HasPiece()) { StopAlgae("Lost Algae during Net preparation"); return; }
                 if (elapsed >= bargePrepTime && algaeNode.atTarget)
                 {
+                    if (IsCompleteReef && algaeNode.controller != null) algaeTarget = algaeNode.controller.gameObject;
                     netBefore = sharedMatch.GetNetAlgaeScored();
                     netDetectedSince = -1f;
                     if (robot.TryAutonomousBargePlace()) SetAlgaePhase(AlgaePhase.NetRelease);
@@ -3099,7 +3090,14 @@ public class AutoDriver : MonoBehaviour
                     if (netDetectedSince < 0f) netDetectedSince = Time.time;
                     if (Time.time - netDetectedSince >= bargeVerifyTime)
                     {
-                        if (IsCombinedTestMode) AdvanceCombinedTest(true);
+                        if (IsCompleteReef)
+                        {
+                            foreach (var original in reefOriginalAlgae) if (algaeTarget == original.Value) reefProcessed.Add(original.Key);
+                            ForceRobotState(ReefscapeSetpoints.Stow);
+                            ReefEvent("net_score", reefTaskKey);
+                            ReefReplan("Net score confirmed", false);
+                        }
+                        else if (IsCombinedTestMode) AdvanceCombinedTest(true);
                         else StopAlgae("Net score confirmed; two cycles complete");
                     }
                 }
@@ -3122,8 +3120,8 @@ public class AutoDriver : MonoBehaviour
                     ForceRobotState(ReefscapeSetpoints.Stow);
                     if (IsCompleteReef)
                     {
-                        foreach(var original in reefOriginalAlgae) if(algaeTarget==original.Value) reefProcessed.Add(original.Key);
-                        ReefEvent("processor_score",reefTaskKey); ReefReplan("Processor score confirmed",false);
+                        foreach (var original in reefOriginalAlgae) if (algaeTarget == original.Value) reefProcessed.Add(original.Key);
+                        ReefEvent("processor_score", reefTaskKey); ReefReplan("Processor score confirmed", false);
                     }
                     else if (IsClearTest) SetAlgaePhase(AlgaePhase.VerifyClear);
                     else if (IsCombinedTestMode) AdvanceCombinedTest(false);

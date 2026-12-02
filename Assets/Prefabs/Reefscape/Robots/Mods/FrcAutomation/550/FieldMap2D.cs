@@ -848,6 +848,87 @@ public class FieldMap2D : MonoBehaviour
     }
 
 
+    public const int BargeScoringSectionCount = 3;
+
+    public Vector2 GetAllianceReefCenter(ReefAlliance alliance)
+    {
+        return alliance == ReefAlliance.Blue
+            ? new Vector2(4.298872f, 0f)
+            : new Vector2(-4.298872f, 0f);
+    }
+
+    public TaskLocation GetNearestProcessorLocation(Vector2 worldPosXZ)
+    {
+        TaskLocation best = null;
+        float bestDist = float.PositiveInfinity;
+        foreach (TaskLocation task in taskLocations)
+        {
+            if (task.type != TaskType.Processor) continue;
+            float d = Vector2.Distance(task.positionXZ, worldPosXZ);
+            if (d < bestDist)
+            {
+                bestDist = d;
+                best = task;
+            }
+        }
+        return best;
+    }
+
+    public List<TaskLocation> GetAllianceCoralStations(ReefAlliance alliance)
+    {
+        string prefix = alliance == ReefAlliance.Blue ? "Blue" : "Red";
+        List<TaskLocation> stations = new List<TaskLocation>();
+        foreach (TaskLocation task in taskLocations)
+        {
+            if (task.type == TaskType.CoralStation && task.name.StartsWith(prefix))
+            {
+                stations.Add(task);
+            }
+        }
+        return stations;
+    }
+
+    public bool TryGetBargeScoringPose(
+        ReefAlliance alliance,
+        int sectionIndex,
+        int sectionCount,
+        float standOff,
+        float headingOffset,
+        out Vector2 goalXZ,
+        out float headingDegrees)
+    {
+        goalXZ = Vector2.zero;
+        headingDegrees = 0f;
+
+        string regionName = alliance == ReefAlliance.Blue ? "Blue Barge Scoring Region" : "Red Barge Scoring Region";
+        TaskRegion region = taskRegions.Find(r => r.type == TaskType.Net && r.name == regionName);
+        if (region == null || region.vertices == null || region.vertices.Count == 0)
+        {
+            return false;
+        }
+
+        float minX = float.PositiveInfinity, maxX = float.NegativeInfinity;
+        float minZ = float.PositiveInfinity, maxZ = float.NegativeInfinity;
+        foreach (Vector2 v in region.vertices)
+        {
+            if (v.x < minX) minX = v.x;
+            if (v.x > maxX) maxX = v.x;
+            if (v.y < minZ) minZ = v.y;
+            if (v.y > maxZ) maxZ = v.y;
+        }
+
+        float centerX = 0.5f * (minX + maxX);
+        float z = (sectionIndex >= 0 && sectionCount > 1)
+            ? Mathf.Lerp(minZ, maxZ, (sectionIndex + 0.5f) / sectionCount)
+            : 0.5f * (minZ + maxZ);
+
+        float side = alliance == ReefAlliance.Blue ? 1f : -1f;
+        goalXZ = new Vector2(centerX + side * standOff, z);
+        headingDegrees = (side > 0f ? -90f : 90f) + headingOffset;
+        return true;
+    }
+
+
     // ============================================================
     // CORAL STATION TASKS
     // ============================================================
