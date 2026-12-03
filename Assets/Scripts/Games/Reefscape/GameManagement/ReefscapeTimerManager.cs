@@ -7,7 +7,7 @@ namespace Games.Reefscape.GameManagement
 {
     public class ReefscapeTimerManager : BaseTimerManager
     {
-        protected override float MatchDuration => 6000f; //150f; // original value
+        protected override float MatchDuration => 150f; //150f; // original value
         protected override float TeleopStartTime => MatchDuration; //135f; // original value
         protected override float EndgameStartTime => 20f;
         

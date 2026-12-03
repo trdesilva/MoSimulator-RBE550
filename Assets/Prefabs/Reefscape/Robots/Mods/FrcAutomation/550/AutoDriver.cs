@@ -119,8 +119,8 @@ public class AutoDriver : MonoBehaviour
     [SerializeField] private float reefProgressInterval = 10f;
     [Header("L1 Only Evaluation")]
     [SerializeField] private float l1ApproachOffset = 0f;
+    [SerializeField] private float l1HeadingOffset = 30f;
     [SerializeField] private float l1ReleaseForce = 3f;
-    [SerializeField, Range(0f, 45f)] private float l1EjectionAngle = 15f;
     [SerializeField] private float l1AttemptTimeout = 120f;
     private bool IsL1Test => operatingMode == OperatingMode.L1Only;
     private readonly List<ReefTarget> l1Targets = new List<ReefTarget>();
@@ -582,6 +582,8 @@ public class AutoDriver : MonoBehaviour
     private JackInTheBotSetpoint
         groundCoralIntakeSetpoint;
 
+    private FieldInfo l1SetpointField;
+
 
     // start
 
@@ -884,6 +886,7 @@ public class AutoDriver : MonoBehaviour
                     robot.AutonomousDelayAlgaeHome = false;
                     if (IsFloorTest) { FinishGround("Floor Algae reacquired successfully"); return; }
                     robot.AutonomousHoldGroundIntakePose = false; reefFloorRecovery = false;
+                    if (IsCompleteReef) reefFaceGoal = 0;
                     groundPhase = GroundPhase.Off;
                     algaeRunning = true;
                     Debug.Log("GROUND ALGAE: Acquired; beginning scoring");
@@ -1117,6 +1120,13 @@ public class AutoDriver : MonoBehaviour
             state == AutoState.Intaking)
         {
             ApplyGroundCoralIntakePose();
+        }
+        else if (
+            (state == AutoState.PreparingScore || state == AutoState.Scoring) &&
+            currentReefTarget != null &&
+            currentReefTarget.level == CoralLevel.L1)
+        {
+            ApplyL1ScoringPose();
         }
 
 
@@ -1691,27 +1701,55 @@ public class AutoDriver : MonoBehaviour
         }
         if (boxes == null) return;
 
+        Vector2 reefCenter = GetAllianceReefCenter();
+        const float reefWallApothem = 0.835f;
+        const float troughInsetFromWall = 0.11f;
         var used = new HashSet<BoxCollider>();
         for (int face = 1; face <= 6; face++)
         {
             var n = fieldMap.GetReefL1ScoringNode(MapAlliance(), face);
             if (n == null) continue;
+            float l1Heading = Mathf.Repeat(n.headingDegrees + l1HeadingOffset + 180f, 360f) - 180f;
+            float h = l1Heading * Mathf.Deg2Rad;
+            Vector2 forward = new Vector2(Mathf.Sin(h), Mathf.Cos(h));
+            Vector2 positionXZ = n.positionXZ - forward * l1ApproachOffset;
+            FieldMap2D.ReefL1ScoringNode triggerNode = n;
+
+            if (Mathf.Abs(l1HeadingOffset) >= 0.01f)
+            {
+                int step = l1HeadingOffset >= 0f ? 1 : 5;
+                int adjFace = ((face - 1 + step) % 6) + 1;
+                var adjNode = fieldMap.GetReefL1ScoringNode(MapAlliance(), adjFace);
+                if (adjNode != null)
+                {
+                    triggerNode = adjNode;
+                    Vector2 adjOutward = (adjNode.positionXZ - reefCenter).normalized;
+                    Vector2 adjTroughCenter = reefCenter + adjOutward * (reefWallApothem - troughInsetFromWall);
+                    Vector2 v = adjTroughCenter - reefCenter;
+                    float radius = Vector2.Distance(n.positionXZ, reefCenter);
+                    float b = Vector2.Dot(v, forward);
+                    float disc = b * b + radius * radius - v.sqrMagnitude;
+                    float baseDist = b + Mathf.Sqrt(Mathf.Max(0f, disc));
+                    positionXZ = adjTroughCenter - forward * (baseDist + l1ApproachOffset);
+                }
+            }
+
             BoxCollider best = null;
             float distance = float.PositiveInfinity;
             foreach (BoxCollider box in boxes)
             {
                 if (box == null) continue;
-                float d = Vector2.Distance(n.positionXZ, ToXZ(box.transform.TransformPoint(box.center)));
+                float d = Vector2.Distance(triggerNode.positionXZ, ToXZ(box.transform.TransformPoint(box.center)));
                 if (d < distance) { distance = d; best = box; }
             }
             if (best == null || !used.Add(best)) continue;
-            float h = n.headingDegrees * Mathf.Deg2Rad;
+
             l1Targets.Add(new ReefTarget
             {
-                node = new FieldMap2D.ReefScoringNode(n.name, n.alliance, face, FieldMap2D.ReefBranchSide.Left, n.positionXZ, n.headingDegrees),
+                node = new FieldMap2D.ReefScoringNode(n.name, n.alliance, face, FieldMap2D.ReefBranchSide.Left, positionXZ, l1Heading),
                 level = CoralLevel.L1,
                 scoringTrigger = best,
-                positionXZ = n.positionXZ - new Vector2(Mathf.Sin(h), Mathf.Cos(h)) * l1ApproachOffset
+                positionXZ = positionXZ
             });
         }
     }
@@ -2109,16 +2147,6 @@ public class AutoDriver : MonoBehaviour
         );
 
 
-        // L1: retain the loaded Stow pose used during approach, including extension.
-        if (currentReefTarget.level == CoralLevel.L1)
-        {
-            robot.LockReefIntakePose();
-            state = AutoState.PreparingScore;
-            stateStartTime = Time.time;
-            Debug.Log("L1: holding approach pose; no scoring extension");
-            return;
-        }
-
         // full extension
         ForceRobotState(
             currentReefTarget.level == CoralLevel.L1 ? ReefscapeSetpoints.L1 :
@@ -2127,19 +2155,25 @@ public class AutoDriver : MonoBehaviour
             ReefscapeSetpoints.L4
         );
 
-
-        GamePieceState frontState =
-            FindCoralState(
-                currentReefTarget.level != CoralLevel.L1 && (currentReefTarget.level == CoralLevel.L4 || robot.GetFacingReef())
-                    ? "coralFrontStowState" : "coralBackStowState"
-            );
-
-
-        if (frontState != null)
+        if (currentReefTarget.level == CoralLevel.L1)
         {
-            coralNode.SetTargetState(
-                frontState
-            );
+            ApplyL1ScoringPose();
+        }
+        else
+        {
+            GamePieceState frontState =
+                FindCoralState(
+                    currentReefTarget.level == CoralLevel.L4 || robot.GetFacingReef()
+                        ? "coralFrontStowState" : "coralBackStowState"
+                );
+
+
+            if (frontState != null)
+            {
+                coralNode.SetTargetState(
+                    frontState
+                );
+            }
         }
 
 
@@ -2241,9 +2275,7 @@ public class AutoDriver : MonoBehaviour
 
 
         bool released = currentReefTarget.level == CoralLevel.L1
-            ? robot.TryAutonomousL1Outtake(l1ReleaseForce, releasedCoral,
-                currentReefTarget.scoringTrigger.transform.TransformPoint(currentReefTarget.scoringTrigger.center),
-                l1EjectionAngle)
+            ? robot.TryAutonomousL1Outtake(l1ReleaseForce, releasedCoral)
             : coralNode.ReleaseGamePieceWithForce(releaseForce);
 
 
@@ -2558,13 +2590,21 @@ public class AutoDriver : MonoBehaviour
                 flags
             );
 
+        l1SetpointField =
+            typeof(JackInTheBot)
+            .GetField(
+                "l1Setpoint",
+                flags
+            );
+
 
         if (
             setRobotStateMethod == null ||
             setRobotModeMethod == null ||
             checkFacingReefMethod == null ||
             setJackSetpointMethod == null ||
-            groundIntakeField == null)
+            groundIntakeField == null ||
+            l1SetpointField == null)
         {
             Debug.LogError(
                 "AUTODRIVER: could not initialize " +
@@ -2592,6 +2632,18 @@ public class AutoDriver : MonoBehaviour
             new object[]
             {
                 groundCoralIntakeSetpoint
+            }
+        );
+    }
+
+    private void ApplyL1ScoringPose()
+    {
+        if (l1SetpointField == null) return;
+        setJackSetpointMethod.Invoke(
+            robot,
+            new object[]
+            {
+                l1SetpointField.GetValue(robot)
             }
         );
     }

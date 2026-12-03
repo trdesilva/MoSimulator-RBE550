@@ -410,18 +410,17 @@ namespace Games.Reefscape.Robots
 
         // Autonomous L1: mirror the native roller outtake while retaining
         // a configurable release force and synchronous success reporting.
-        public bool TryAutonomousL1Outtake(float force, GameObject coral, Vector3 troughCenter, float ejectionAngle = 8.530766f)
+        public bool TryAutonomousL1Outtake(float force, GameObject coral)
         {
             if (_isScoring || (CurrentSetpoint != ReefscapeSetpoints.L1 && !(CurrentSetpoint == ReefscapeSetpoints.Stow && reefPoseLocked)) || !_coralController.HasPiece()) return false;
             if (coral == null) return false;
+            if (coralIntake == null) { Debug.LogWarning("L1 OUTTAKE: coralIntake missing"); return false; }
             Rigidbody body = coral.GetComponent<Rigidbody>();
             if (body == null) body = coral.GetComponentInChildren<Rigidbody>();
             if (body == null) { Debug.LogWarning("L1 OUTTAKE: Coral rigidbody missing"); return false; }
-            Vector3 direction = troughCenter - body.worldCenterOfMass;
-            direction.y = 0f;
+            Vector3 direction = coralIntake.transform.up;
             if (direction.sqrMagnitude < 0.000001f) return false;
-            float angle = Mathf.Clamp(ejectionAngle, 0f, 45f) * Mathf.Deg2Rad;
-            direction = direction.normalized * Mathf.Cos(angle) + Vector3.down * Mathf.Sin(angle);
+            direction.Normalize();
             _isScoring = true;
             float speed = FacingReef ? wheelIntakeSpeed : -wheelIntakeSpeed;
             foreach (var wheel in intakeWheels)
@@ -439,7 +438,7 @@ namespace Games.Reefscape.Robots
                 if (!body.isKinematic)
                 {
                     body.AddForce(direction * force, ForceMode.VelocityChange);
-                    Debug.Log($"L1 OUTTAKE: world direction={direction:F3}, delta_v={force:F2} m/s, angle={ejectionAngle:F2} deg, target={troughCenter:F3}");
+                    Debug.Log($"L1 OUTTAKE: world direction={direction:F3}, delta_v={force:F2} m/s");
                 }
                 else Debug.LogWarning("L1 OUTTAKE: released Coral still kinematic; ejection not applied");
             }

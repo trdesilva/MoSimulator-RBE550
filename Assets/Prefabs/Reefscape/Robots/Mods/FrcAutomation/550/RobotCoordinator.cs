@@ -61,7 +61,7 @@ public class RobotCoordinator : MonoBehaviour
 
     public float ComputeHeuristic(AutoDriver robot, Vector2 targetXZ)
     {
-        float selfDist = Vector2.Distance(robot.PositionXZ, targetXZ);
+        float selfDist = Mathf.Pow(Vector2.Distance(robot.PositionXZ, targetXZ), 1.5f);
         AutoDriver other = GetOtherRobot(robot);
         return other != null
             ? selfDist - Vector2.Distance(other.PositionXZ, targetXZ)
@@ -164,16 +164,23 @@ public class RobotCoordinator : MonoBehaviour
             return false;
         }
 
-        AutoDriver.ReefTarget bestTarget = FindBestCoralTarget(robot, other, level, requireUnblocked: false);
+        // Prefer any unblocked, unreserved slot at this level before treating Algae on another face as blocking.
+        AutoDriver.ReefTarget bestTarget = FindBestCoralTarget(robot, other, level, requireUnblocked: true);
         if (bestTarget == null)
         {
-            return false;
-        }
+            if (level == AutoDriver.CoralLevel.L4)
+            {
+                return false;
+            }
 
-        // Priorities 1 & 2: If Algae blocks the next Coral location, score it in Processor (until >= 1) or Net.
-        if (level != AutoDriver.CoralLevel.L4 && matchState.IsFaceBlocked(bestTarget.node, fieldMap))
-        {
-            int faceNum = bestTarget.node.faceNumber;
+            AutoDriver.ReefTarget blockedTarget = FindBestCoralTarget(robot, other, level, requireUnblocked: false);
+            if (blockedTarget == null || !matchState.IsFaceBlocked(blockedTarget.node, fieldMap))
+            {
+                return false;
+            }
+
+            // Priorities 1 & 2: Algae blocks all available slots at this level; score it in Processor (until >= 1) or Net.
+            int faceNum = blockedTarget.node.faceNumber;
             MatchState.ReefFaceState face = matchState.GetReefFace(faceNum);
             GameObject faceAlgae = face != null && face.algaePiece != null
                 ? face.algaePiece
@@ -195,9 +202,7 @@ public class RobotCoordinator : MonoBehaviour
                 }
             }
 
-            // If that blocking Algae couldn't be assigned right now, fall back to an unblocked target at this level.
-            bestTarget = FindBestCoralTarget(robot, other, level, requireUnblocked: true);
-            if (bestTarget == null) return false;
+            return false;
         }
 
         GameObject coral = FindBestLooseCoral(robot);

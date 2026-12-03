@@ -471,7 +471,7 @@ namespace GameSystems.Management
                         // preserve any runtime 180� flip when setting base yaw
                         if (redThirdPersonCam != null)
                         {
-                            float desiredYaw = -90f;
+                            float desiredYaw = 90f;
                             float currentYaw = redThirdPersonCam.transform.eulerAngles.y;
                             float delta = Mathf.DeltaAngle(currentYaw, desiredYaw);
                             float applyYaw = Mathf.Abs(delta) > 90f ? desiredYaw + 180f : desiredYaw;

@@ -8128,7 +8128,9 @@ MonoBehaviour:
   listener: {fileID: 1142033755}
   preloadPrefab: {fileID: 2185987706872048638, guid: 970bdf84a203d9a4b8dc602974341a07,
     type: 3}
-  <BlueSpawnedRobots>k__BackingField: []
+  <PlayerCount>k__BackingField: 2
+  <BlueSpawnedRobots>k__BackingField:
+  - {fileID: 4108337974173178762, guid: a4f9d072a433b9948b32856e683a078f, type: 3}
   <BlueRobotsModded>k__BackingField: 
   <RedSpawnedRobots>k__BackingField: []
   <RedRobotsModded>k__BackingField: 
@@ -9649,11 +9651,11 @@ MonoBehaviour:
     type: 1
     positionXZ: {x: -7.927174, y: -3.376354}
     headingDegrees: -144
-  - name: Red Processor
+  - name: Processor -X -Z
     type: 2
     positionXZ: {x: -2.7865, y: -4.037}
     headingDegrees: 0
-  - name: Blue Processor
+  - name: Processor +X +Z
     type: 2
     positionXZ: {x: 2.7865, y: 4.037}
     headingDegrees: 0
@@ -13285,9 +13287,9 @@ MonoBehaviour:
       m_Flags: 0
     m_Reference: {fileID: 0}
   m_PlayerPrefab: {fileID: 0}
-  m_SplitScreen: 0
+  m_SplitScreen: 1
   m_MaintainAspectRatioInSplitScreen: 0
-  m_FixedNumberOfSplitScreens: -1
+  m_FixedNumberOfSplitScreens: 2
   m_SplitScreenRect:
     serializedVersion: 2
     x: 0

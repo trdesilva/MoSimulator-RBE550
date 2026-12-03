@@ -44528,8 +44528,8 @@ MonoBehaviour:
     wristAngle: 130
     armDistance: 0
   l1HighSetpoint:
-    armAngle: 48
-    wristAngle: 157
+    armAngle: 43
+    wristAngle: 130
     armDistance: 0
   processorSetpoint:
     armAngle: 2
@@ -44980,9 +44980,12 @@ MonoBehaviour:
   targetReefFace: 6
   targetBranchSide: 1
   targetCoralLevel: 1
-  reefRetryCooldown: 5
   reefCoralTaskTimeout: 90
   reefProgressInterval: 10
+  l1ApproachOffset: 0
+  l1HeadingOffset: 30
+  l1ReleaseForce: 4
+  l1AttemptTimeout: 120
   coralScoringLevel: 1
   l2ApproachOffset: -0.03
   l3ApproachOffset: -0.03
@@ -44996,7 +44999,16 @@ MonoBehaviour:
   coralReplanPeriod: 0.35
   maxLooseCoralHeight: 0.55
   reefStageDistance: 0.5
+  precisePositionTolerance: 0.01
   lowerCoralPositionTolerance: 0.01
+  preciseHeadingTolerance: 0.5
+  preciseDriveMax: 1
+  preciseDriveKp: 0.9
+  preciseRotationKp: 0.03
+  preciseRotationMax: 0.35
+  scorePrepSeconds: 0.65
+  scoreCheckDelay: 0.5
+  repeatCycles: 1
   groundPrepDistance: 1.2
   groundFinalDistance: 0.55
   groundPrepTime: 3
@@ -45010,17 +45022,6 @@ MonoBehaviour:
   floorFinalDistance: 0.45
   floorApproachSpeed: 0.55
   floorDropReverseDistance: 1
-  precisePositionTolerance: 0.01
-  preciseHeadingTolerance: 0.5
-  preciseDriveMax: 1
-  preciseDriveKp: 0.9
-  preciseDriveKf: 0.2
-  preciseRotationKp: 0.03
-  preciseRotationKf: 0.02
-  preciseRotationMax: 0.35
-  scorePrepSeconds: 0.65
-  scoreCheckDelay: 0.5
-  repeatCycles: 1
 --- !u!114 &-6880834036589320373
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -45410,8 +45411,6 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   planner: {fileID: 0}
-  finalDriveKp: 3
-  finalMinimumSpeed: 0.08
   driveSpeedKf: 0.25
   driveSpeedKp: 0.45
   driveSpeedMax: 1
