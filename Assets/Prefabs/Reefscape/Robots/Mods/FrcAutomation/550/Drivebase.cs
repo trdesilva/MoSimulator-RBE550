@@ -145,7 +145,6 @@ public class Drivebase : MonoBehaviour
         if (finalWaypoint)
         {
             speed = Mathf.Clamp(distance * driveSpeedKp + driveSpeedKf, 0.05f, driveSpeedMax);
-            Debug.Log($"Approach speed: {speed}");
         }
 
         Vector2 input =

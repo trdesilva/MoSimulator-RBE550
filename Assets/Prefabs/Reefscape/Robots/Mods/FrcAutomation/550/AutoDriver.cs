@@ -50,35 +50,35 @@ public class AutoDriver : MonoBehaviour
     [SerializeField] private float processorStagingStandOff = 1.10f;
     [SerializeField] private float processorFinalApproachSpeed = 0.30f;
     private Vector2 processorFinalGoal, processorInward;
-    [SerializeField] private float algaeTimeout = 12f;
+    [SerializeField] private float algaeTimeout = 5f;
     [SerializeField] private float algaeReleaseForce = 2f;
     [SerializeField] private float algaePositionTolerance = 0.075f;
     [SerializeField] private float algaeHeadingTolerance = 3f;
     [SerializeField] private float processorPositionTolerance = 0.05f;
     [SerializeField] private float processorHeadingTolerance = 3f;
     [SerializeField] private float algaePrepStandOff = 0.15f;
-    [SerializeField] private float algaePrepTime = 0.75f;
+    [SerializeField] private float algaePrepTime = 0.5f;
     [SerializeField] private float highAlgaePrepStandOff = 0.65f;
-    [SerializeField] private float highAlgaePrepTime = 3.0f;
+    [SerializeField] private float highAlgaePrepTime = 1.0f;
     private float ActiveAlgaePrepStandOff => algaeSetpoint == ReefscapeSetpoints.HighAlgae ? Mathf.Max(algaePrepStandOff, highAlgaePrepStandOff) : algaePrepStandOff;
     private float ActiveAlgaePrepTime => algaeSetpoint == ReefscapeSetpoints.HighAlgae ? Mathf.Max(algaePrepTime, highAlgaePrepTime) : algaePrepTime;
-    [SerializeField] private float algaeCreepSpeed = 0.10f;
+    [SerializeField] private float algaeCreepSpeed = 0.15f;
     [SerializeField] private float highAlgaeFastApproachSpeed = 0.65f;
     [SerializeField] private float highAlgaeSlowApproachDistance = 0.25f;
     [SerializeField] private float algaeCreepDistance = 0.15f;
     [SerializeField] private float algaeCreepTimeout = 3f;
     [SerializeField] private float algaeRetreatDistance = 0.20f;
-    [SerializeField] private float algaeRetreatSpeed = 0.40f;
+    [SerializeField] private float algaeRetreatSpeed = 0.6f;
     [SerializeField] private float algaeHoldClearance = 0.25f;
     [Header("Reef Interaction Improvements")]
     [SerializeField] private float coralRetreatDistance = 0.30f;
-    [SerializeField] private float coralRetreatSpeed = 0.40f;
+    [SerializeField] private float coralRetreatSpeed = 0.6f;
     [SerializeField] private float algaeCaptureWindow = 0.6f;
     [SerializeField] private bool processorPoseForTransport = true;
     [Header("Barge Net Settings")]
     [SerializeField] private float bargeStandOff = 1.0f;
     [SerializeField] private float bargeHeadingOffset = 0f;
-    [SerializeField] private float bargePrepTime = 3f;
+    [SerializeField] private float bargePrepTime = 1f;
     [SerializeField] private float bargeVerifyTime = 1f;
     private bool nextScoreNet;
     private int combinedScores;
@@ -388,10 +388,10 @@ public class AutoDriver : MonoBehaviour
     private float preciseRotationMax = 0.35f;
 
     [SerializeField]
-    private float scorePrepSeconds = 1.75f;
+    private float scorePrepSeconds = 0.75f;
 
     [SerializeField]
-    private float scoreCheckDelay = 1.00f;
+    private float scoreCheckDelay = 0.75f;
 
     [SerializeField]
     private bool repeatCycles = true;
@@ -694,6 +694,12 @@ public class AutoDriver : MonoBehaviour
     private GameObject groundTarget;
     private Vector2 groundStart;
     private Vector2 groundDirection;
+
+    private System.Diagnostics.Stopwatch stopwatch = new System.Diagnostics.Stopwatch();
+    private float perfTimer = 0f;
+    private List<float> perfTimestamps = new List<float>();
+    private List<float> perfTimerValues = new List<float>();
+    private bool perfDumped = false;
     private void GroundTransition(GroundPhase phase)
     {
         groundPhase = phase; groundSince = Time.time;
@@ -960,179 +966,219 @@ public class AutoDriver : MonoBehaviour
 
     private void Update()
     {
-        if (IsL1Test && l1Active && (state == AutoState.Done || Time.time - l1CycleStarted > l1AttemptTimeout)) { StopL1("Incomplete: task timeout or interruption; pending release=" + l1Pending); return; }
-        if (IsCompleteReef && reefActive)
+        float startTime = Time.time;
+        stopwatch.Start();
+        try
         {
-            if (reefFinished) return;
-            if (sharedMatch != null && sharedMatch.matchTimeRemaining > 0f) reefClockSeen = true;
-            if (reefClockSeen && sharedMatch.matchTimeRemaining <= 0f) { ReefReplan("Match time expired", false); ReefProgress(); reefFinished = true; return; }
-            if (Time.time >= reefNextProgress) { reefNextProgress = Time.time + reefProgressInterval; ReefProgress(); }
-            if (!algaeRunning && groundPhase == GroundPhase.Off)
+            if (IsL1Test && l1Active && (state == AutoState.Done || Time.time - l1CycleStarted > l1AttemptTimeout)) { StopL1("Incomplete: task timeout or interruption; pending release=" + l1Pending); return; }
+            if (IsCompleteReef && reefActive)
             {
-                if (state == AutoState.Waiting) { ReefPlan(); return; }
-                if (state == AutoState.Done || (state == AutoState.SearchingCoral && coralNode.HasPiece()) || Time.time - reefTaskStarted > reefCoralTaskTimeout)
-                { reefOtherFailures++; ReefReplan("Coral task interrupted or timed out: " + state, true); return; }
-            }
-        }
-        if (groundPhase != GroundPhase.Off) { UpdateGroundTest(); return; }
-        if (algaeRunning) { UpdateAlgae(); return; }
-        if (scoringPreloadedCoral && state == AutoState.SearchingCoral)
-        {
-            drivebase.Stop();
-            if (coralNode.HasPiece())
-            {
-                Debug.LogWarning("ALGAE: Preloaded Coral path failed; stopping while carrying Coral.");
-                state = AutoState.Done;
-            }
-            else
-            {
-                Debug.LogWarning("ALGAE: Preloaded Coral lost; beginning Algae cycle.");
-                scoringPreloadedCoral = false;
-                if (IsGroundTestMode || IsCombinedTestMode)
-                { state = AutoState.Done; Debug.LogWarning("GROUND ALGAE: Coral lost before scoring; test stopped."); }
-                else BeginAlgae();
-            }
-            return;
-        }
-        if (IsClearTest && state != AutoState.Done && clearTarget != null)
-        {
-            if (Time.time - clearStarted > 240f) { StopClear("Test timeout"); return; }
-            if (state == AutoState.SearchingCoral && coralNode.HasPiece())
-            { StopClear("Coral held but scoring path failed"); return; }
-        }
-        switch (state)
-        {
-            case AutoState.SearchingCoral:
-                SearchForCoral();
-                break;
-
-
-            case AutoState.DrivingToCoral:
-                UpdateDriveToCoral();
-                break;
-
-
-            case AutoState.PreparingIntake:
-                UpdatePreparingIntake();
-                break;
-
-
-            case AutoState.Intaking:
-                UpdateIntaking();
-                break;
-
-
-            case AutoState.StowingCoral:
-                UpdateStowingCoral();
-                break;
-
-
-            case AutoState.DrivingToReefStage:
-                UpdateDrivingToReefStage();
-                break;
-
-
-            case AutoState.DrivingToReefFinal:
-                UpdateDrivingToReefFinal();
-                break;
-
-
-            case AutoState.PreparingScore:
-                UpdatePreparingScore();
-                break;
-
-
-            case AutoState.Scoring:
-                UpdateScoring();
-                break;
-            case AutoState.CoralRetreat:
-                if (Vector2.Dot(CurrentPosition() - coralRetreatStart, coralOutward) >= coralRetreatDistance)
+                if (reefFinished) return;
+                if (sharedMatch != null && sharedMatch.matchTimeRemaining > 0f) reefClockSeen = true;
+                if (reefClockSeen && sharedMatch.matchTimeRemaining <= 0f) { ReefReplan("Match time expired", false); ReefProgress(); reefFinished = true; return; }
+                if (Time.time >= reefNextProgress) { reefNextProgress = Time.time + reefProgressInterval; ReefProgress(); }
+                if (!algaeRunning && groundPhase == GroundPhase.Off)
                 {
-                    drivebase.Stop();
-                    if (currentReefTarget != null && currentReefTarget.level == CoralLevel.L1) robot.ReleaseReefIntakePose();
-                    ForceRobotState(ReefscapeSetpoints.Stow);
-                    state = AutoState.CoralPostStow; stateStartTime = Time.time;
+                    if (state == AutoState.Waiting) { ReefPlan(); return; }
+                    if (state == AutoState.Done || (state == AutoState.SearchingCoral && coralNode.HasPiece()) || Time.time - reefTaskStarted > reefCoralTaskTimeout)
+                    { reefOtherFailures++; ReefReplan("Coral task interrupted or timed out: " + state, true); return; }
                 }
-                else if (Time.time - stateStartTime > algaeTimeout)
-                { drivebase.Stop(); state = AutoState.Done; Debug.LogWarning("AUTODRIVER: Coral retreat timeout; mechanism held."); }
-                break;
-            case AutoState.CoralPostStow:
-                if (Time.time - stateStartTime >= scorePrepSeconds) FinishCoralCycle();
-                break;
+            }
+            if (groundPhase != GroundPhase.Off) { UpdateGroundTest(); return; }
+            if (algaeRunning) { UpdateAlgae(); return; }
+            if (scoringPreloadedCoral && state == AutoState.SearchingCoral)
+            {
+                drivebase.Stop();
+                if (coralNode.HasPiece())
+                {
+                    Debug.LogWarning("ALGAE: Preloaded Coral path failed; stopping while carrying Coral.");
+                    state = AutoState.Done;
+                }
+                else
+                {
+                    Debug.LogWarning("ALGAE: Preloaded Coral lost; beginning Algae cycle.");
+                    scoringPreloadedCoral = false;
+                    if (IsGroundTestMode || IsCombinedTestMode)
+                    { state = AutoState.Done; Debug.LogWarning("GROUND ALGAE: Coral lost before scoring; test stopped."); }
+                    else BeginAlgae();
+                }
+                return;
+            }
+            if (IsClearTest && state != AutoState.Done && clearTarget != null)
+            {
+                if (Time.time - clearStarted > 240f) { StopClear("Test timeout"); return; }
+                if (state == AutoState.SearchingCoral && coralNode.HasPiece())
+                { StopClear("Coral held but scoring path failed"); return; }
+            }
+            switch (state)
+            {
+                case AutoState.SearchingCoral:
+                    SearchForCoral();
+                    break;
+
+
+                case AutoState.DrivingToCoral:
+                    UpdateDriveToCoral();
+                    break;
+
+
+                case AutoState.PreparingIntake:
+                    UpdatePreparingIntake();
+                    break;
+
+
+                case AutoState.Intaking:
+                    UpdateIntaking();
+                    break;
+
+
+                case AutoState.StowingCoral:
+                    UpdateStowingCoral();
+                    break;
+
+
+                case AutoState.DrivingToReefStage:
+                    UpdateDrivingToReefStage();
+                    break;
+
+
+                case AutoState.DrivingToReefFinal:
+                    UpdateDrivingToReefFinal();
+                    break;
+
+
+                case AutoState.PreparingScore:
+                    UpdatePreparingScore();
+                    break;
+
+
+                case AutoState.Scoring:
+                    UpdateScoring();
+                    break;
+                case AutoState.CoralRetreat:
+                    if (Vector2.Dot(CurrentPosition() - coralRetreatStart, coralOutward) >= coralRetreatDistance)
+                    {
+                        drivebase.Stop();
+                        if (currentReefTarget != null && currentReefTarget.level == CoralLevel.L1) robot.ReleaseReefIntakePose();
+                        ForceRobotState(ReefscapeSetpoints.Stow);
+                        state = AutoState.CoralPostStow; stateStartTime = Time.time;
+                    }
+                    else if (Time.time - stateStartTime > algaeTimeout)
+                    { drivebase.Stop(); state = AutoState.Done; Debug.LogWarning("AUTODRIVER: Coral retreat timeout; mechanism held."); }
+                    break;
+                case AutoState.CoralPostStow:
+                    if (Time.time - stateStartTime >= scorePrepSeconds) FinishCoralCycle();
+                    break;
+            }
+        }
+        finally
+        {
+            if (sharedMatch.matchTimeRemaining > 0f)
+            {
+                stopwatch.Stop();
+                perfTimer = stopwatch.ElapsedTicks/(System.Diagnostics.Stopwatch.Frequency/1000.0f);
+                perfTimestamps.Add(startTime);
+                perfTimerValues.Add(perfTimer);
+            }
+            else if (!perfDumped)
+            {
+                string logPath = System.IO.Path.Combine(Application.persistentDataPath, $"perf_{this.gameObject.GetInstanceID()}_{DateTime.Now.ToString("yyyyMMdd_HHmmss")}.csv");
+                System.IO.File.WriteAllText(logPath, "TimestampSec,PerfTimerMillis\n");
+                for (int i = 0; i < perfTimestamps.Count; i++)
+                {
+                    System.IO.File.AppendAllText(logPath, $"{perfTimestamps[i]},{perfTimerValues[i]}\n");
+                }
+                perfDumped = true;
+            }
         }
     }
 
 
     private void FixedUpdate()
     {
-        if (groundPhase != GroundPhase.Off)
+        float startTime = Time.time;
+        stopwatch.Start();
+        try
         {
-            if (groundPhase == GroundPhase.Approach) LocalAlgaeDrive(algaeNode.HasPiece() ? Vector2.zero : groundDirection * Mathf.Clamp01((IsFloorTest || reefFloorRecovery) ? floorApproachSpeed : groundApproachSpeed));
-            else if (groundPhase == GroundPhase.Retreat) LocalAlgaeDrive(-groundDirection * algaeRetreatSpeed);
-            else if (groundPhase == GroundPhase.DropReverse) LocalAlgaeDrive(-floorDropForward * algaeRetreatSpeed);
-            else if (groundPhase == GroundPhase.DropTurn) LocalAlgaeDrive(Vector2.zero);
-            else if (groundPhase != GroundPhase.Drive && groundPhase != GroundPhase.DropDrive) driveController.overideInput(Vector2.zero, 0f, DriveController.DriveMode.FieldOriented);
-            return;
-        }
-        if (!algaeRunning && state == AutoState.CoralRetreat)
-        {
-            driveController.overideInput(coralOutward * coralRetreatSpeed, 0f, DriveController.DriveMode.FieldOriented);
-            return;
-        }
-        if (algaeRunning)
-        {
-            if (algaePhase == AlgaePhase.Intake && !algaeNode.HasPiece())
+            if (groundPhase != GroundPhase.Off)
             {
-                float travel = Vector2.Dot(CurrentPosition() - algaeCreepStart, algaeInward);
-                float remaining = Vector2.Dot(algaeGoal + algaeInward * ActiveAlgaePrepStandOff - CurrentPosition(), algaeInward);
-                if (travel < algaeCreepDistance + (ActiveAlgaePrepStandOff - algaePrepStandOff) && remaining > 0.01f)
+                if (groundPhase == GroundPhase.Approach) LocalAlgaeDrive(algaeNode.HasPiece() ? Vector2.zero : groundDirection * Mathf.Clamp01((IsFloorTest || reefFloorRecovery) ? floorApproachSpeed : groundApproachSpeed));
+                else if (groundPhase == GroundPhase.Retreat) LocalAlgaeDrive(-groundDirection * algaeRetreatSpeed);
+                else if (groundPhase == GroundPhase.DropReverse) LocalAlgaeDrive(-floorDropForward * algaeRetreatSpeed);
+                else if (groundPhase == GroundPhase.DropTurn) LocalAlgaeDrive(Vector2.zero);
+                else if (groundPhase != GroundPhase.Drive && groundPhase != GroundPhase.DropDrive) driveController.overideInput(Vector2.zero, 0f, DriveController.DriveMode.FieldOriented);
+                return;
+            }
+            if (!algaeRunning && state == AutoState.CoralRetreat)
+            {
+                driveController.overideInput(coralOutward * coralRetreatSpeed, 0f, DriveController.DriveMode.FieldOriented);
+                return;
+            }
+            if (algaeRunning)
+            {
+                if (algaePhase == AlgaePhase.Intake && !algaeNode.HasPiece())
                 {
-                    float speed = algaeCreepSpeed;
-                    if (algaeSetpoint == ReefscapeSetpoints.HighAlgae &&
-                        remaining > Mathf.Max(0f, highAlgaeSlowApproachDistance))
-                        speed = Mathf.Max(algaeCreepSpeed, highAlgaeFastApproachSpeed);
-                    LocalAlgaeDrive(algaeInward * Mathf.Clamp01(speed));
+                    float travel = Vector2.Dot(CurrentPosition() - algaeCreepStart, algaeInward);
+                    float remaining = Vector2.Dot(algaeGoal + algaeInward * ActiveAlgaePrepStandOff - CurrentPosition(), algaeInward);
+                    if (travel < algaeCreepDistance + (ActiveAlgaePrepStandOff - algaePrepStandOff) && remaining > 0.01f)
+                    {
+                        float speed = algaeCreepSpeed;
+                        if (algaeSetpoint == ReefscapeSetpoints.HighAlgae &&
+                            remaining > Mathf.Max(0f, highAlgaeSlowApproachDistance))
+                            speed = Mathf.Max(algaeCreepSpeed, highAlgaeFastApproachSpeed);
+                        LocalAlgaeDrive(algaeInward * Mathf.Clamp01(speed));
+                    }
+                    else LocalAlgaeDrive(Vector2.zero);
                 }
-                else LocalAlgaeDrive(Vector2.zero);
-            }
-            else if (algaePhase == AlgaePhase.Retreat || algaePhase == AlgaePhase.FailedRetreat)
-                LocalAlgaeDrive(Vector2.Dot(algaeRetreatStart - CurrentPosition(), algaeInward) < (algaePhase == AlgaePhase.Retreat ? Mathf.Max(0.40f, Mathf.Max(algaeRetreatDistance, algaeHoldClearance)) : algaeRetreatDistance) ? -algaeInward * algaeRetreatSpeed : Vector2.zero);
-            else if (algaePhase == AlgaePhase.ProcessorApproach)
-            {
-                Vector2 error = processorFinalGoal - CurrentPosition();
-                float remaining = Vector2.Dot(error, processorInward);
-                float angle = Mathf.Abs(Mathf.DeltaAngle(transform.eulerAngles.y, algaeHeading));
-                Vector2 lateral = error - remaining * processorInward;
-                if (!algaeNode.HasPiece() || remaining <= Mathf.Sqrt(Mathf.Max(0f, processorPositionTolerance * processorPositionTolerance - lateral.sqrMagnitude)) ||
-                    angle > processorHeadingTolerance || lateral.magnitude > processorPositionTolerance)
+                else if (algaePhase == AlgaePhase.Retreat || algaePhase == AlgaePhase.FailedRetreat)
+                    LocalAlgaeDrive(Vector2.Dot(algaeRetreatStart - CurrentPosition(), algaeInward) < (algaePhase == AlgaePhase.Retreat ? Mathf.Max(0.40f, Mathf.Max(algaeRetreatDistance, algaeHoldClearance)) : algaeRetreatDistance) ? -algaeInward * algaeRetreatSpeed : Vector2.zero);
+                else if (algaePhase == AlgaePhase.ProcessorApproach)
+                {
+                    Vector2 error = processorFinalGoal - CurrentPosition();
+                    float remaining = Vector2.Dot(error, processorInward);
+                    float angle = Mathf.Abs(Mathf.DeltaAngle(transform.eulerAngles.y, algaeHeading));
+                    Vector2 lateral = error - remaining * processorInward;
+                    if (!algaeNode.HasPiece() || remaining <= Mathf.Sqrt(Mathf.Max(0f, processorPositionTolerance * processorPositionTolerance - lateral.sqrMagnitude)) ||
+                        angle > processorHeadingTolerance || lateral.magnitude > processorPositionTolerance)
+                        LocalAlgaeDrive(Vector2.zero);
+                    else
+                        LocalAlgaeDrive(processorInward * Mathf.Min(Mathf.Clamp01(processorFinalApproachSpeed), Mathf.Max(0.15f, remaining * preciseDriveKp)));
+                }
+                else if (algaePhase == AlgaePhase.ProcessorStagePrepare)
                     LocalAlgaeDrive(Vector2.zero);
-                else
-                    LocalAlgaeDrive(processorInward * Mathf.Min(Mathf.Clamp01(processorFinalApproachSpeed), Mathf.Max(0.05f, remaining * preciseDriveKp)));
+                else if (algaePhase == AlgaePhase.Prepare || algaePhase == AlgaePhase.CaptureWait || algaePhase == AlgaePhase.FailedStow || algaePhase == AlgaePhase.ProcessorPrepare || algaePhase == AlgaePhase.Intake)
+                    driveController.overideInput(Vector2.zero, 0f, DriveController.DriveMode.FieldOriented);
+                return;
             }
-            else if (algaePhase == AlgaePhase.ProcessorStagePrepare)
-                LocalAlgaeDrive(Vector2.zero);
-            else if (algaePhase == AlgaePhase.Prepare || algaePhase == AlgaePhase.CaptureWait || algaePhase == AlgaePhase.FailedStow || algaePhase == AlgaePhase.ProcessorPrepare || algaePhase == AlgaePhase.Intake)
-                driveController.overideInput(Vector2.zero, 0f, DriveController.DriveMode.FieldOriented);
-            return;
-        }
-        if (
-            state == AutoState.PreparingIntake ||
-            state == AutoState.Intaking)
-        {
-            ApplyGroundCoralIntakePose();
-        }
-        else if (
-            (state == AutoState.PreparingScore || state == AutoState.Scoring) &&
-            currentReefTarget != null &&
-            currentReefTarget.level == CoralLevel.L1)
-        {
-            ApplyL1ScoringPose();
-        }
+            if (
+                state == AutoState.PreparingIntake ||
+                state == AutoState.Intaking)
+            {
+                ApplyGroundCoralIntakePose();
+            }
+            else if (
+                (state == AutoState.PreparingScore || state == AutoState.Scoring) &&
+                currentReefTarget != null &&
+                currentReefTarget.level == CoralLevel.L1)
+            {
+                ApplyL1ScoringPose();
+            }
 
 
-        if (state == AutoState.FinalAlign)
+            if (state == AutoState.FinalAlign)
+            {
+                ApplyPreciseReefAlignment();
+            }
+        }
+        finally
         {
-            ApplyPreciseReefAlignment();
+            if (sharedMatch.matchTimeRemaining > 0f)
+            {
+                stopwatch.Stop();
+                perfTimer = stopwatch.ElapsedTicks / (System.Diagnostics.Stopwatch.Frequency / 1000.0f);
+                perfTimestamps.Add(startTime);
+                perfTimerValues.Add(perfTimer);
+            }
         }
     }
 
@@ -2099,7 +2145,7 @@ public class AutoDriver : MonoBehaviour
                 Mathf.Clamp(
                     distance *
                     preciseDriveKp,
-                    0.025f,
+                    0.05f,
                     preciseDriveMax
                 );
 
@@ -2888,7 +2934,7 @@ public class AutoDriver : MonoBehaviour
         float angle = Mathf.DeltaAngle(transform.eulerAngles.y, algaeHeading);
         bool pos = error.magnitude <= processorPositionTolerance;
         bool heading = Mathf.Abs(angle) <= processorHeadingTolerance;
-        Vector2 input = pos ? Vector2.zero : error.normalized * Mathf.Clamp(error.magnitude * preciseDriveKp, 0.08f, preciseDriveMax);
+        Vector2 input = pos ? Vector2.zero : error.normalized * Mathf.Clamp(error.magnitude * preciseDriveKp, 0.2f, preciseDriveMax);
         float rotation = heading ? 0f : -Mathf.Sign(angle) * Mathf.Clamp(Mathf.Abs(angle) * preciseRotationKp, 0.08f, preciseRotationMax);
         driveController.overideInput(input, rotation, DriveController.DriveMode.FieldOriented);
         return pos && heading;
@@ -2900,7 +2946,7 @@ public class AutoDriver : MonoBehaviour
         float angle = Mathf.DeltaAngle(transform.eulerAngles.y, algaeHeading);
         bool pos = error.magnitude <= precisePositionTolerance;
         bool heading = Mathf.Abs(angle) <= preciseHeadingTolerance;
-        driveController.overideInput(pos ? Vector2.zero : error.normalized * Mathf.Clamp(error.magnitude * preciseDriveKp, 0.025f, preciseDriveMax), heading ? 0f : -Mathf.Clamp(angle * preciseRotationKp, -preciseRotationMax, preciseRotationMax), DriveController.DriveMode.FieldOriented);
+        driveController.overideInput(pos ? Vector2.zero : error.normalized * Mathf.Clamp(error.magnitude * preciseDriveKp, 0.15f, preciseDriveMax), heading ? 0f : -Mathf.Clamp(angle * preciseRotationKp, -preciseRotationMax, preciseRotationMax), DriveController.DriveMode.FieldOriented);
         return pos && heading;
     }
     private void ReselectAlgae(string reason, bool failed)

@@ -61,10 +61,10 @@ public class RobotCoordinator : MonoBehaviour
 
     public float ComputeHeuristic(AutoDriver robot, Vector2 targetXZ)
     {
-        float selfDist = Mathf.Pow(Vector2.Distance(robot.PositionXZ, targetXZ), 1.5f);
+        float selfDist = Mathf.Pow(Vector2.Distance(robot.PositionXZ, targetXZ), 1.6f);
         AutoDriver other = GetOtherRobot(robot);
         return other != null
-            ? selfDist - Vector2.Distance(other.PositionXZ, targetXZ)
+            ? selfDist - Mathf.Pow(Vector2.Distance(other.PositionXZ, targetXZ), 1.4f)
             : selfDist;
     }
 
